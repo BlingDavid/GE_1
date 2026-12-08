@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta
+      name="description"
+      content="GE_1 — 144fps+ 16-bit medieval circular pixel-art endless maze adventure built on a custom TypeScript game engine."
+    />
+    <title>GE_1 — Wildward Chronicles</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main class="viewport" aria-label="GE_1 Game Viewport">
+      <canvas id="game-canvas" class="game-canvas" aria-label="Circular medieval pixel-art game canvas"></canvas>
+
+      <!-- Minimal In-Game Pixel HUD -->
+      <header id="hud" class="hud hidden" aria-live="off">
+        <div class="hud-group hud-left">
+          <div class="hud-biome">
+            <span id="hud-biome-name" class="hud-biome-name">Emerald Kingdom</span>
+            <span id="hud-tier-label" class="hud-tier">Tier 1</span>
+          </div>
+          <div id="hud-stage-label" class="hud-stage">Stage 1/5 · Cottage Village</div>
+          <div class="biome-progress-track" aria-hidden="true">
+            <div id="hud-biome-progress" class="biome-progress-fill"></div>
+          </div>
+        </div>
+
+        <div class="hud-group hud-center">
+          <div id="hud-timer" class="hud-timer">00.00</div>
+          <div class="hud-best">BEST <span id="hud-best-time">00.00</span></div>
+        </div>
+
+        <div class="hud-group hud-right">
+          <button id="btn-ai" class="icon-btn" type="button" title="Toggle AI Autopilot (B)" aria-label="Toggle AI Autopilot">
+            AI: OFF
+          </button>
+          <button id="btn-mute" class="icon-btn" type="button" title="Toggle Audio (M)" aria-label="Toggle Audio">
+            Sound On
+          </button>
+          <button id="btn-pause" class="icon-btn" type="button" title="Pause Game (P)" aria-label="Pause Game">
+            Pause
+          </button>
+        </div>
+      </header>
+
+      <!-- Compact 144fps+ Frame Telemetry Pill (Toggle with F) -->
+      <aside id="perf-pill" class="perf-pill" aria-label="Performance Telemetry">
+        <span id="perf-text">144 FPS · 0.5ms</span>
+      </aside>
+
+      <!-- Mid-Run Stage / Landscape Shift Banner -->
+      <div id="biome-toast" class="biome-toast hidden" role="status" aria-live="polite">
+        <span id="biome-toast-kicker" class="biome-toast-kicker">STAGE 2</span>
+        <strong id="biome-toast-title" class="biome-toast-title">Royal Keep</strong>
+      </div>
+
+      <!-- Title Overlay -->
+      <section id="overlay-title" class="overlay-card" aria-label="Start Menu">
+        <div class="title-header">
+          <p class="engine-mark">GE_1 · 144FPS CIRCULAR ENGINE</p>
+          <h1>WILDWARD</h1>
+          <p class="subtitle">
+            Journey across circular 16-bit medieval realms — from peaceful villages to royal castles, enchanted forests, and dark fortresses as the maze intensifies.
+          </p>
+        </div>
+
+        <div class="mode-selector" role="group" aria-label="Adventurer Sprite Selection">
+          <div class="selector-row">
+            <span class="selector-label">Choose Adventurer</span>
+          </div>
+          <div id="skin-buttons" class="skin-grid"></div>
+        </div>
+
+        <div class="mode-selector" role="group" aria-label="Landscape Selection">
+          <div class="selector-row">
+            <span class="selector-label">Medieval Realm &amp; Difficulty</span>
+            <label class="endless-toggle" for="toggle-endless">
+              <input id="toggle-endless" type="checkbox" checked />
+              <span>Endless Odyssey</span>
+            </label>
+          </div>
+          <div id="biome-buttons" class="biome-grid"></div>
+        </div>
+
+        <div class="actions-row">
+          <button id="btn-play" class="btn-primary" type="button">Begin Journey</button>
+          <button id="btn-watch-ai" class="btn-secondary" type="button">Watch AI Run</button>
+        </div>
+
+        <div class="controls-strip" aria-label="Controls">
+          <span><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd> Steer</span>
+          <span><kbd>Space</kbd> Start / Retry</span>
+          <span><kbd>B</kbd> AI Bot</span>
+          <span><kbd>P</kbd> Pause</span>
+          <span><kbd>M</kbd> Mute</span>
+          <span><kbd>F</kbd> Perf HUD</span>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section id="overlay-pause" class="overlay-card overlay-compact hidden" aria-label="Paused">
+        <h2>Paused</h2>
+        <p id="pause-stage-desc" class="subtitle">Take a breath before the maze accelerates.</p>
+        <div class="actions-stack">
+          <button id="btn-resume" class="btn-primary" type="button">Resume</button>
+          <button id="btn-restart-pause" class="btn-secondary" type="button">Restart Journey</button>
+          <button id="btn-menu-pause" class="btn-ghost" type="button">Change Realm</button>
+        </div>
+      </section>
+
+      <!-- Game Over Overlay -->
+      <section id="overlay-gameover" class="overlay-card overlay-compact hidden" aria-label="Run Complete">
+        <p id="gameover-record" class="record-banner hidden">NEW PERSONAL BEST</p>
+        <h2>Journey Ended</h2>
+        <p id="gameover-biome" class="subtitle">Emerald Kingdom — Cottage Village</p>
+
+        <dl class="stats-grid">
+          <div class="stat-item">
+            <dt>Survival</dt>
+            <dd id="stat-time" class="mono">00.00s</dd>
+          </div>
+          <div class="stat-item">
+            <dt>Best</dt>
+            <dd id="stat-best" class="mono">00.00s</dd>
+          </div>
+          <div class="stat-item">
+            <dt>Stage Reached</dt>
+            <dd id="stat-tier" class="mono">1 / 5</dd>
+          </div>
+          <div class="stat-item">
+            <dt>Walls Cleared</dt>
+            <dd id="stat-walls" class="mono">0</dd>
+          </div>
+        </dl>
+
+        <div class="actions-stack">
+          <button id="btn-retry" class="btn-primary" type="button">Ride Again (Space)</button>
+          <button id="btn-menu-gameover" class="btn-ghost" type="button">Change Realm</button>
+        </div>
+      </section>
+
+      <!-- Touch Hint for Mobile Viewports -->
+      <div id="touch-hint" class="touch-hint hidden" aria-hidden="true">
+        <span>Hold Left</span>
+        <span>Hold Right</span>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

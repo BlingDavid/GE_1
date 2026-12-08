@@ -1,0 +1,242 @@
+export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+
+export type MazeTier = 1 | 2 | 3 | 4;
+
+export type AmbientParticleKind = 'petal' | 'leaf' | 'cloud' | 'sparkle' | 'ember' | 'mist';
+
+export type AdventurerSkin = 'garden_fairy' | 'moon_fairy' | 'ranger';
+
+export type DifficultyLabel = 'Apprentice' | 'Knight' | 'Warden' | 'Sovereign';
+
+export interface PixelSpriteDefinition {
+  readonly grid: readonly string[];
+  readonly palette: Readonly<Record<string, string>>;
+}
+
+export interface BiomePalette {
+  /** Primary & alternating concentric/radial ground shades */
+  groundInner: string;
+  groundOuter: string;
+  groundAccent: string;
+  /** Atmospheric horizon haze tint around the circular rim for depth */
+  horizonFog: string;
+  /** Circular central sanctuary medallion fill and rim */
+  coreFill: string;
+  coreRim: string;
+  /** Incoming curved wall base, sunlit leading rim, and deep pixel outline */
+  wallFace: string;
+  wallHighlight: string;
+  wallShadow: string;
+  /** Radial corridor divider rail color */
+  dividerColor: string;
+  /** Ambient biome particle primary & secondary colors */
+  particleColor: string;
+  particleAltColor: string;
+  /** HUD / badge accent tint */
+  uiAccent: string;
+  /** Motion trail sparkle/ribbon color */
+  trailColor: string;
+}
+
+export interface StageArtDefinition {
+  /** 16x16 pixel-art medieval structures, trees, towers, or spires lining curved walls */
+  wallProps: readonly PixelSpriteDefinition[];
+  /** 10x10 repeating fence post, torch pillar, baluster, or crystal flame for maze dividers */
+  dividerPost: PixelSpriteDefinition;
+  /** 20x20 animated 2-frame central sanctuary landmark (fountain, crest, altar, brazier) */
+  landmarkFrames: readonly [PixelSpriteDefinition, PixelSpriteDefinition];
+  /** 7x7 ground scatter props (wildflowers, cobblestones, mushrooms, embers, clouds) */
+  groundProps: readonly PixelSpriteDefinition[];
+}
+
+export interface StageDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  /** Seconds elapsed inside this landscape when this stage begins */
+  startTimeSec: number;
+  /** Speed multiplier relative to landscape baseWallSpeed */
+  speedMultiplier: number;
+  /** Rotation multiplier relative to landscape baseRotationSpeed */
+  rotationMultiplier: number;
+  /** Minimum maze complexity tier active in this stage */
+  minMazeTier: MazeTier;
+  /** Ambient particle motif for this stage */
+  ambientParticle: AmbientParticleKind;
+  palette: BiomePalette;
+  art: StageArtDefinition;
+}
+
+export interface BiomeDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  difficultyRank: 1 | 2 | 3 | 4;
+  difficultyLabel: DifficultyLabel;
+  /** Logical circular lane divisions (e.g., 6, 7, 8) */
+  sectors: number;
+  /** Base inward landscape speed in world units per second */
+  baseWallSpeed: number;
+  /** Max inward landscape speed cap for this landscape */
+  maxWallSpeed: number;
+  /** Base world rotation speed in radians/sec */
+  baseRotationSpeed: number;
+  /** Ring spacing tightness multiplier (lower = denser mazes, guarded by solvability) */
+  ringSpacingScale: number;
+  /** Rotation reversal interval multiplier (lower = more frequent reversals) */
+  reverseIntervalScale: number;
+  /** Tempo in BPM used for world pulse and procedural synth beat */
+  bpm: number;
+  /** Minimum total run seconds before transitioning to this landscape in endless mode */
+  unlockTimeSec: number;
+  /** Ordered 5-stage medieval narrative progression within this landscape */
+  stages: readonly StageDefinition[];
+}
+
+export interface EngineConfig {
+  /** Radius of the central circular sanctuary medallion (world units) */
+  coreRadius: number;
+  /** Radius where the sprite adventurer orbits (world units) */
+  playerOrbitRadius: number;
+  /** Collision half-thickness of the adventurer along radial axis */
+  playerRadialHalfSize: number;
+  /** Collision half-width of the adventurer in radians */
+  playerAngularHalfSize: number;
+  /** Adventurer angular speed in radians per second */
+  playerAngularSpeed: number;
+  /** Outer circular horizon radius where incoming maze arcs spawn */
+  spawnRadius: number;
+  /** Default wall thickness in world units */
+  wallThickness: number;
+  /** Fixed simulation timestep in seconds (e.g., 1/240 for 144Hz+ displays) */
+  fixedTimestep: number;
+  /** Maximum speed multiplier over long endless runs */
+  maxSpeedMultiplier: number;
+  /** Ordered list of multi-stage medieval landscapes */
+  biomes: readonly BiomeDefinition[];
+  /** Optional deterministic PRNG seed */
+  seed?: number;
+}
+
+export interface InputState {
+  left: boolean;
+  right: boolean;
+}
+
+/**
+ * Curved circular arc wall occupying one radial lane at a given distance.
+ */
+export interface WallSegment {
+  id: number;
+  /** Lane index in [0, sectorCount - 1] */
+  sector: number;
+  /** Total lanes of the circular arena when spawned */
+  sectorCount: number;
+  /** Inner leading edge distance from center (world units) */
+  distance: number;
+  /** Radial thickness of the wall (world units) */
+  thickness: number;
+  /** Stage ID at spawn time so incoming walls keep the art of the stage that spawned them */
+  stageId: string;
+  /** Whether the wall has already been cleared past the player */
+  passed: boolean;
+}
+
+/**
+ * Longitudinal radial divider separating two adjacent circular lanes along a radial span.
+ */
+export interface RadialDivider {
+  id: number;
+  /** Lane boundary index in [0, sectorCount - 1] */
+  boundaryIndex: number;
+  sectorCount: number;
+  /** Inner distance from center */
+  innerDistance: number;
+  /** Outer distance from center */
+  outerDistance: number;
+  /** Angular half-width of the divider rib */
+  halfWidthRad: number;
+  /** Stage ID at spawn time for consistent divider post art */
+  stageId: string;
+}
+
+export interface MazeChunk {
+  name: string;
+  tier: MazeTier;
+  walls: Omit<WallSegment, 'id' | 'passed'>[];
+  dividers: Omit<RadialDivider, 'id'>[];
+  /** Radial depth consumed by this chunk before the next chunk spawns */
+  totalDepth: number;
+  /** Lane index of the guaranteed exit gap at the end of this chunk */
+  exitSector: number;
+}
+
+export interface PlayerState {
+  /** Current angle in [0, 2π) relative to the world frame */
+  angle: number;
+  /** Current movement direction: -1 (CCW), 0 (idle), +1 (CW) */
+  moveDir: -1 | 0 | 1;
+  /** Last non-zero facing direction for sprite flipping */
+  facing: -1 | 1;
+  /** Running / wing-flap animation phase accumulator */
+  animTime: number;
+  /** Alive flag */
+  alive: boolean;
+  /** Selected adventurer sprite skin */
+  skin: AdventurerSkin;
+  /** Ring buffer of recent angles for magic/scarf motion ribbon rendering */
+  trail: number[];
+}
+
+export type EngineEvent =
+  | { type: 'run_started'; biomeId: string; stageId: string; seed: number }
+  | { type: 'wall_passed'; count: number }
+  | { type: 'stage_changed'; biomeId: string; fromStageId: string; toStageId: string; stageIndex: number; stageName: string }
+  | { type: 'biome_changed'; fromBiomeId: string; toBiomeId: string; elapsedSec: number }
+  | { type: 'tier_changed'; tier: MazeTier }
+  | { type: 'rotation_reversed'; direction: -1 | 1 }
+  | { type: 'beat_pulse'; beatIndex: number }
+  | { type: 'player_hit'; elapsedSec: number; biomeId: string; stageId: string };
+
+export interface PerformanceMetrics {
+  /** Observed display refresh / requestAnimationFrame FPS */
+  fps: number;
+  /** Average CPU + Canvas draw execution time per frame (ms) */
+  avgFrameWorkMs: number;
+  /** 95th-percentile frame work time (ms) */
+  p95FrameWorkMs: number;
+  /** Theoretical max FPS capacity based on frame work time (1000 / avgFrameWorkMs) */
+  capacityFps: number;
+  /** Number of rendered walls + dividers in latest frame */
+  activeObstacles: number;
+}
+
+export interface SimulationSnapshot {
+  phase: GamePhase;
+  elapsedSec: number;
+  landscapeElapsedSec: number;
+  bestTimeSec: number;
+  wallsCleared: number;
+  mazeTier: MazeTier;
+  biomeIndex: number;
+  biome: BiomeDefinition;
+  stageIndex: number;
+  stage: StageDefinition;
+  previousStage: StageDefinition;
+  /** 0..1 smooth cross-fade blend from previousStage -> stage */
+  stageBlend: number;
+  /** 0..1 progress through the current landscape's 5 stages */
+  stageProgress: number;
+  nextBiomeProgress: number;
+  worldAngle: number;
+  rotationSpeed: number;
+  wallSpeed: number;
+  beatPulse: number;
+  screenShake: number;
+  hitFlash: number;
+  player: Readonly<PlayerState>;
+  walls: readonly WallSegment[];
+  dividers: readonly RadialDivider[];
+  endlessMode: boolean;
+  seed: number;
+}

@@ -1,0 +1,971 @@
+import type { BiomeDefinition, PixelSpriteDefinition } from '../../engine/core/types';
+import { makeCircularLandmark } from './landmarkHelper';
+
+// ============================================================================
+// STAGE 1: CLOUDPORT TERRACE SPRITES (inspired by sky_temple_garden.png)
+// ============================================================================
+
+const CLOUDPORT_HYDRANGEA_WALL: PixelSpriteDefinition = {
+  palette: {
+    O: '#1e1c26',
+    L: '#f7f1e1',
+    S: '#ded4bc',
+    s: '#a6987e',
+    d: '#6e624e',
+    g: '#24663a',
+    G: '#49a353',
+    b: '#2368bf',
+    B: '#5eb5ff',
+    w: '#dcf4ff',
+    t: '#2d7a80',
+    T: '#57b5b5',
+  },
+  grid: [
+    '....OOOOOOOO....',
+    '..OObbBwwBbbOO..',
+    '.ObBwBBbwBBwBbO.',
+    '.OBBbbBwwBbbBBO.',
+    'OggBbbBBBBbbBggO',
+    'OgGggbBbbBbgGGgO',
+    '.OggGGggggGGggO.',
+    '..OOttTTTTttOO..',
+    '...OttTTTTttO...',
+    'OOOOttssssstOOOO',
+    'OLLLSSSSSSSSLLLO',
+    'OSSSSsLLLLsSSSSO',
+    'OSssSssssssSssSO',
+    'OSSSSSSSSSSSSSSO',
+    'OddddddddddddddO',
+    'OOOOOOOOOOOOOOOO',
+  ],
+};
+
+const CLOUDPORT_BALUSTRADE: PixelSpriteDefinition = {
+  palette: {
+    O: '#1e1e2b',
+    L: '#faf5e8',
+    S: '#dfd6c0',
+    s: '#a89c82',
+    d: '#706550',
+    G: '#f2c44e',
+    g: '#b88224',
+    c: '#ffffff',
+    C: '#cfe8ff',
+    b: '#8cbce8',
+  },
+  grid: [
+    '..OOOO....OOOO..',
+    '.OLGGLO..OLGGLO.',
+    'OLLLLLLLLLLLLLLO',
+    'OSSSSSSSSSSSSSSO',
+    'OssssssssssssssO',
+    '.OLSLO.OO.OLSLO.',
+    '.OSSsO.OO.OSSsO.',
+    '.OLsLO.OO.OLsLO.',
+    '.OSSsO.OO.OSSsO.',
+    'OLLLSLLLLLLSLLLO',
+    'OSSSSSSSSSSSSSSO',
+    'OsssddddddddsssO',
+    '.OOccCCOOCCccOO.',
+    'OccCCccCCccCCccO',
+    '.ObbCCbbbbCCbbO.',
+    '..OOOOOOOOOOOO..',
+  ],
+};
+
+const CLOUDPORT_LANTERN_PILLAR: PixelSpriteDefinition = {
+  palette: {
+    O: '#1d1c26',
+    L: '#f7f1e3',
+    S: '#dbd1b8',
+    s: '#a3957a',
+    d: '#695d4a',
+    G: '#ffd966',
+    g: '#c78a22',
+    y: '#fff6c2',
+    b: '#2b8ce0',
+    c: '#7ce8ff',
+    w: '#ffffff',
+  },
+  grid: [
+    '......OOOO......',
+    '.....OcwwcO.....',
+    '....OcbwwbcO....',
+    '....ObbccbbO....',
+    '...OOGGyyGGOO...',
+    '...OgGGGGGGgO...',
+    '....OggGGggO....',
+    '..OOLLLLLLLLOO..',
+    '..OSSSSSSSSSSO..',
+    '...OLsSLLSsLO...',
+    '...OLsSLLSsLO...',
+    '...OLsSLLSsLO...',
+    '..OOLLLLLLLLOO..',
+    '.OSSSSSSSSSSSSO.',
+    '.OddddddddddddO.',
+    '.OOOOOOOOOOOOOO.',
+  ],
+};
+
+// ============================================================================
+// STAGE 2: MARBLE ACROPOLIS SPRITES
+// ============================================================================
+
+const ACROPOLIS_CRYSTAL_BRAZIER: PixelSpriteDefinition = {
+  palette: {
+    O: '#1c1b26',
+    L: '#f7f2e4',
+    S: '#ded3ba',
+    s: '#a6977b',
+    d: '#6b5e49',
+    g: '#b57b1d',
+    G: '#f5c749',
+    y: '#fff0a6',
+    b: '#1a68c4',
+    B: '#4bb8ff',
+    w: '#e8fbff',
+  },
+  grid: [
+    '.......OO.......',
+    '......OwwO......',
+    '.....OBwwBO.....',
+    '....ObBwwBbO....',
+    '....ObbBBbbO....',
+    '...OOgGyyGgOO...',
+    '...OGGyyyyGGO...',
+    '....OgGGGGgO....',
+    '..OOLLLLLLLLOO..',
+    '..OSSSSSSSSSSO..',
+    '...OSSLgGLSSO...',
+    '...OSSgGGgSSO...',
+    '..OOLLLLLLLLOO..',
+    '.OSSSSSSSSSSSSO.',
+    '.OddddddddddddO.',
+    '.OOOOOOOOOOOOOO.',
+  ],
+};
+
+const ACROPOLIS_TEMPLE_ARCH: PixelSpriteDefinition = {
+  palette: {
+    O: '#1c1b26',
+    L: '#f7f2e4',
+    S: '#ddd2b8',
+    s: '#a3957a',
+    d: '#695c48',
+    g: '#b87f1e',
+    G: '#f5c84c',
+    y: '#fff2a8',
+    b: '#1b6dc9',
+    c: '#6be0ff',
+    w: '#ebfcff',
+  },
+  grid: [
+    '......OOOO......',
+    '.....OGyyGO.....',
+    '...OOGGcwGGOO...',
+    '..OLLOGbcGOLLO..',
+    '.OLSSOGbbGOSSLO.',
+    'OLSSGGOggOGGSSLO',
+    'OSSgGGOOOOGGgSSO',
+    'OSSSGO....OGSSSO',
+    'OLLsO......OsLLO',
+    'OSSsO......OsSSO',
+    'OLLsO......OsLLO',
+    'OSSsO......OsSSO',
+    'OLLSO......OSLLO',
+    'OSSSO......OSSSO',
+    'OddOO......OOddO',
+    'OOOOO......OOOOO',
+  ],
+};
+
+const ACROPOLIS_BANNER_COLONNADE: PixelSpriteDefinition = {
+  palette: {
+    O: '#1a1b26',
+    L: '#f7f2e4',
+    S: '#dcd2b8',
+    s: '#a3957a',
+    d: '#695d4a',
+    g: '#c78c20',
+    G: '#ffe066',
+    b: '#1d4c9c',
+    B: '#3b82e0',
+    c: '#7cc2ff',
+  },
+  grid: [
+    'OOO..OOOOOO..OOO',
+    'OLSOOGGGGGGOOLSO',
+    'OSSOLLLLLLLLOSsO',
+    'OssSssssssssSssO',
+    'OLLSOgGGGGgOSLLO',
+    'OSSSOgbBBbgOSSSO',
+    'OSsSOgbGcbgOSsSO',
+    'OSsSOgBGGBgOSsSO',
+    'OSsSOgbGcbgOSsSO',
+    'OSsSOgBbbBgOSsSO',
+    'OSSSOgbGGbgOSSSO',
+    'OLLSOOgbBgOOSLLO',
+    'OSSSSOOggOOSSSSO',
+    'OssssSSOOSSssssO',
+    'OddddddddddddddO',
+    'OOOOOOOOOOOOOOOO',
+  ],
+};
+
+// ============================================================================
+// STAGE 3: WINDBORNE GARDENS SPRITES
+// ============================================================================
+
+const GARDENS_VINE_ARCH: PixelSpriteDefinition = {
+  palette: {
+    O: '#18211c',
+    L: '#f2efe0',
+    S: '#d2ccb4',
+    s: '#969179',
+    d: '#5c5b4a',
+    e: '#1f5c35',
+    g: '#3f964e',
+    h: '#7cd16b',
+    b: '#3b96f0',
+    w: '#dbf4ff',
+    y: '#ffe370',
+  },
+  grid: [
+    '....OOOOOOOO....',
+    '..OOggghhgggOO..',
+    '.OgLLgwbhgLLggO.',
+    'OgLSSgehhgSSLghO',
+    'OgSSgLOOOOLgSSgO',
+    'OgLsgeO..OegSLgO',
+    'OeLgOO....OOgLeO',
+    'OgLsO......OsLgO',
+    'OhLyO......ObLgO',
+    'OgLsO......OsLeO',
+    'OeLgO......OgLhO',
+    'OgLsO......OsLgO',
+    'OLLgO......OgLLO',
+    'OSSSO......OSSSO',
+    'OddOO......OOddO',
+    'OOOOO......OOOOO',
+  ],
+};
+
+const GARDENS_BLOSSOM_PILLAR: PixelSpriteDefinition = {
+  palette: {
+    O: '#17211d',
+    L: '#f5f0e1',
+    S: '#d6cfb6',
+    s: '#9c947b',
+    d: '#615d4a',
+    e: '#215e38',
+    g: '#429e52',
+    h: '#84d971',
+    b: '#2e82e0',
+    B: '#73c9ff',
+    w: '#e8f9ff',
+  },
+  grid: [
+    '.....OOOOOO.....',
+    '...OOBBwwBBOO...',
+    '..OBbwwBBwwbBO..',
+    '..ObbBBbbBBbbO..',
+    '.OggBbbBBbbBggO.',
+    '.OehhgggggghheO.',
+    '..OOeLLLLLLeOO..',
+    '...OgSSSSSSgO...',
+    '...OegLssLgeO...',
+    '...OgBwgSLgBO...',
+    '...OegLssLgeO...',
+    '...OghLssLhgO...',
+    '..OOLLLLLLLLOO..',
+    '.OSSSSSSSSSSSSO.',
+    '.OddddddddddddO.',
+    '.OOOOOOOOOOOOOO.',
+  ],
+};
+
+const GARDENS_WATERFALL_WALL: PixelSpriteDefinition = {
+  palette: {
+    O: '#162026',
+    L: '#eff0e4',
+    S: '#cfd1bd',
+    s: '#939682',
+    d: '#595e52',
+    g: '#3b8f4e',
+    b: '#185eb3',
+    B: '#3899ed',
+    c: '#7ce2ff',
+    w: '#e8fcff',
+  },
+  grid: [
+    'OOOO..OOOO..OOOO',
+    'OLLSOOccccOSLLLO',
+    'OSSSOcBwwBcOSSSO',
+    'OgssObBcwBbOssgO',
+    'OLLSOcBwwBcOSLLO',
+    'OSSSOcBccBcOSSSO',
+    'OgssObBwwBbOssgO',
+    'OLLSOcBcwBcOSLLO',
+    'OSSSOcBwwBcOSSSO',
+    'OsssObBccBbOsssO',
+    'OLLSOcBwwBcOSLLO',
+    'OSSSOwccccwOSSSO',
+    'OgggOwwccwwOgggO',
+    'OdddOcwwwwcOdddO',
+    'OddOObbbbbbOOddO',
+    'OOOOOOOOOOOOOOOO',
+  ],
+};
+
+// ============================================================================
+// STAGE 4: STORMSPIRE CAUSEWAY SPRITES
+// ============================================================================
+
+const STORMSPIRE_LIGHTNING_PYLON: PixelSpriteDefinition = {
+  palette: {
+    O: '#0d111c',
+    d: '#252c40',
+    s: '#46506b',
+    S: '#7582a1',
+    L: '#b4c1db',
+    b: '#2466cc',
+    c: '#59d6ff',
+    w: '#ebfcff',
+    G: '#f0c24d',
+  },
+  grid: [
+    '.......OO.......',
+    '......OwwO......',
+    '.....OcwwcO.....',
+    '....OcbwwbcO....',
+    '..O.ObbccbbO.O..',
+    '.OcOOGGccGGOOcO.',
+    '..OO.OSSSSO.OO..',
+    '....OLLLLLLO....',
+    '...OSSSSSSSSO...',
+    '...OSsSwwSsSO...',
+    '...OSsSccSsSO...',
+    '...OSsSbbSsSO...',
+    '..OOLLLLLLLLOO..',
+    '.OSSSSSSSSSSSSO.',
+    '.OddddddddddddO.',
+    '.OOOOOOOOOOOOOO.',
+  ],
+};
+
+const STORMSPIRE_GRANITE_TOWER: PixelSpriteDefinition = {
+  palette: {
+    O: '#0d101a',
+    d: '#242a3d',
+    s: '#444e69',
+    S: '#73809e',
+    L: '#aebbd6',
+    b: '#1f5ec2',
+    c: '#5cd9ff',
+    w: '#e8fbff',
+    G: '#edc04c',
+  },
+  grid: [
+    '..OO...OO...OO..',
+    '.OLLOOOGGOOOLLO.',
+    '.OSSSSSSSSSSSSO.',
+    '.OssssssssssssO.',
+    '..OLLLLLLLLLLO..',
+    '..OLSSOOOOSSLO..',
+    '..OSssObbOssSO..',
+    '..OSsLOccOLsSO..',
+    '..OSsLOwwOLsSO..',
+    '..OSssOccOssSO..',
+    '..OSSSSOOSSSSO..',
+    '..OSdsSdsSdsSO..',
+    '.OOLLLLLLLLLLOO.',
+    '.OSSSSSSSSSSSSO.',
+    '.OddddddddddddO.',
+    '.OOOOOOOOOOOOOO.',
+  ],
+};
+
+const STORMSPIRE_THUNDER_RAMPART: PixelSpriteDefinition = {
+  palette: {
+    O: '#0d101a',
+    d: '#23293b',
+    s: '#434d66',
+    S: '#727e9c',
+    L: '#aebad4',
+    i: '#1d2d6b',
+    I: '#3455ad',
+    c: '#63deff',
+    y: '#fff085',
+  },
+  grid: [
+    'OO...OOOOOO...OO',
+    'OLO.OLLSSLLO.OLO',
+    'OSSOSSSSSSSSOSSO',
+    'OssssssssssssssO',
+    'OLLLSSyyyySSLLLO',
+    'OSssSOiiiiOSssSO',
+    'OSsLSOiIyiOSLsSO',
+    'OSsLSOiyciOSLsSO',
+    'OSsLSOicIyOSLsSO',
+    'OSsLSOiIyiOSLsSO',
+    'OSssSOiiiiOSssSO',
+    'OSSSSOOiIOOSSSSO',
+    'OSssSSSOOSSSssSO',
+    'OSSSSSSSSSSSSSSO',
+    'OddddddddddddddO',
+    'OOOOOOOOOOOOOOOO',
+  ],
+};
+
+// ============================================================================
+// STAGE 5: AETHER SOVEREIGN BASTION SPRITES
+// ============================================================================
+
+const AETHER_CITADEL_TOWER: PixelSpriteDefinition = {
+  palette: {
+    O: '#090914',
+    d: '#181a30',
+    s: '#2c3154',
+    S: '#4a5485',
+    g: '#b87d1c',
+    G: '#f7c948',
+    y: '#fff2a6',
+    b: '#1f64d6',
+    c: '#6be3ff',
+    w: '#eefcff',
+  },
+  grid: [
+    '.O....OOOO....O.',
+    'OGOO.OGyyGO.OOGO',
+    'OgSO.OSggSO.OSgO',
+    'OsSOOOssssOOOsSO',
+    'OGGGGGGGGGGGGGGO',
+    'OssssssssssssssO',
+    'OSddSOOOOOOSddSO',
+    'OSdSObcwwcbOSdSO',
+    'OSdSOcbwwbcOSdSO',
+    'OSdSObbccbbOSdSO',
+    'OSddSOOOOOOSddSO',
+    'OSssSgGGGGgSssSO',
+    'OSSSSddddddSSSSO',
+    'OssssssssssssssO',
+    'OddddddddddddddO',
+    'OOOOOOOOOOOOOOOO',
+  ],
+};
+
+const AETHER_GATEHOUSE: PixelSpriteDefinition = {
+  palette: {
+    O: '#090914',
+    d: '#181a2e',
+    s: '#2d3254',
+    S: '#4b5587',
+    g: '#ad7418',
+    G: '#f2c144',
+    y: '#fff099',
+    b: '#1c5ec9',
+    c: '#6be3ff',
+    w: '#eefcff',
+  },
+  grid: [
+    'OOO..OOOOOO..OOO',
+    'OGSOOGGcwGGOOGSO',
+    'OSSOOSGbbGSOOSSO',
+    'OssssssssssssssO',
+    'OGGGSSSSSSSSGGGO',
+    'OSddSOOOOOOSddSO',
+    'OSsSOgGyGgGOsSSO',
+    'OSsSOGgGgGgOsSSO',
+    'OSsSOgGyGgGOsSSO',
+    'OSsSOGgcwgGOsSSO',
+    'OSsSOgGyGgGOsSSO',
+    'OSddOGgGgGgOddSO',
+    'OSSSOgGyGgGOSSSO',
+    'OsssOggggggOsssO',
+    'OdddOddddddOdddO',
+    'OOOOOOOOOOOOOOOO',
+  ],
+};
+
+const AETHER_BEACON_WALL: PixelSpriteDefinition = {
+  palette: {
+    O: '#090914',
+    d: '#17192e',
+    s: '#2c3152',
+    S: '#495282',
+    g: '#b87c1a',
+    G: '#f7c845',
+    y: '#fff2a3',
+    b: '#1e63d4',
+    c: '#6be3ff',
+    w: '#f0fdff',
+  },
+  grid: [
+    '.......OO.......',
+    '......OcwO......',
+    '.....OcwwcO.....',
+    '....OycwwcyO....',
+    '....ObyccybO....',
+    '...OOgGyyGgOO...',
+    '..OGGGGGGGGGGO..',
+    '..OssssssssssO..',
+    '.OOSSSddddSSSOO.',
+    'OSSSSdgGGgdSSSSO',
+    'OSssSdgGGgdSssSO',
+    'OSsSSdGyyGdSSsSO',
+    'OSssSddddddSssSO',
+    'OssssssssssssssO',
+    'OddddddddddddddO',
+    'OOOOOOOOOOOOOOOO',
+  ],
+};
+
+// ============================================================================
+// DIVIDER POSTS (10x10)
+// ============================================================================
+
+const MARBLE_SKYGEM_POST: PixelSpriteDefinition = {
+  palette: {
+    O: '#1c1d29',
+    L: '#f7f2e4',
+    S: '#d9ceb4',
+    s: '#9c8f76',
+    b: '#2274cc',
+    c: '#70e2ff',
+    w: '#ebfcff',
+  },
+  grid: [
+    '...OOOO...',
+    '..OcwwcO..',
+    '..ObccbO..',
+    '..OOOOOO..',
+    '..OLLLLO..',
+    '..OLssLO..',
+    '..OSssSO..',
+    '..OSSSSO..',
+    '.OssssssO.',
+    '.OOOOOOOO.',
+  ],
+};
+
+const GOLDEN_TEMPLE_BALUSTER: PixelSpriteDefinition = {
+  palette: {
+    O: '#1c1b26',
+    L: '#f7f1e3',
+    S: '#dbd0b6',
+    s: '#9e9075',
+    g: '#b87d1c',
+    G: '#f5c84c',
+    y: '#fff2a6',
+  },
+  grid: [
+    '....OO....',
+    '...OyyO...',
+    '..OgGGgO..',
+    '..OOOOOO..',
+    '..OLLLLO..',
+    '...OSSO...',
+    '..OLGGLO..',
+    '..OSSSSO..',
+    '.OssssssO.',
+    '.OOOOOOOO.',
+  ],
+};
+
+const VINE_MARBLE_POST: PixelSpriteDefinition = {
+  palette: {
+    O: '#17211d',
+    L: '#f2eee0',
+    S: '#d2cbb3',
+    s: '#918d76',
+    g: '#3f964e',
+    h: '#7dd46e',
+    b: '#4eb3ff',
+    w: '#e6f9ff',
+  },
+  grid: [
+    '...OOOO...',
+    '..ObwwbO..',
+    '..OghhgO..',
+    '..OOOOOO..',
+    '..OLLLgO..',
+    '..OLsgSO..',
+    '..OgLSsO..',
+    '..OSSSSO..',
+    '.OgssssgO.',
+    '.OOOOOOOO.',
+  ],
+};
+
+const ELECTRIC_STORM_PILLAR: PixelSpriteDefinition = {
+  palette: {
+    O: '#0d101a',
+    d: '#232a3d',
+    s: '#4a5573',
+    S: '#7e8cae',
+    b: '#2265cc',
+    c: '#63deff',
+    w: '#edfcff',
+  },
+  grid: [
+    '....OO....',
+    '...OwwO...',
+    '..OcwwcO..',
+    '..ObbcbO..',
+    '.OOSSSSOO.',
+    '..OSddSO..',
+    '..OSccSO..',
+    '..OssssO..',
+    '.OddddddO.',
+    '.OOOOOOOO.',
+  ],
+};
+
+const SOVEREIGN_BEACON_POST: PixelSpriteDefinition = {
+  palette: {
+    O: '#090914',
+    d: '#181b30',
+    s: '#323861',
+    g: '#b87d1c',
+    G: '#f7c948',
+    c: '#6be3ff',
+    w: '#f0fdff',
+  },
+  grid: [
+    '....OO....',
+    '...OwwO...',
+    '..OcwwcO..',
+    '..OgGGgO..',
+    '.OOGGGGOO.',
+    '..OsddsO..',
+    '..OsGdsO..',
+    '..OssssO..',
+    '.OddddddO.',
+    '.OOOOOOOO.',
+  ],
+};
+
+// ============================================================================
+// GROUND SCATTER PROPS (7x7)
+// ============================================================================
+
+const WHITE_CLOUD_TUFT: PixelSpriteDefinition = {
+  palette: { O: '#3f6a99', w: '#ffffff', c: '#d9eeff', b: '#9cc7eb' },
+  grid: [
+    '..OOO..',
+    '.OwwwO.',
+    'OwwwwwO',
+    'OcccccO',
+    '.ObbbO.',
+    '..OOO..',
+    '.......',
+  ],
+};
+
+const IVORY_TILE: PixelSpriteDefinition = {
+  palette: { O: '#4a4338', L: '#f7f1e3', S: '#d9cfb8', s: '#a69a82' },
+  grid: [
+    '.OOOOO.',
+    'OLLLSSO',
+    'OLSSSSO',
+    'OSSSSsO',
+    'OsssssO',
+    '.OOOOO.',
+    '.......',
+  ],
+};
+
+const BLUE_PETAL: PixelSpriteDefinition = {
+  palette: { O: '#1c3b66', b: '#2f82e6', B: '#73c9ff', w: '#e8f9ff', g: '#429e52' },
+  grid: [
+    '..OBO..',
+    '.OBwBO.',
+    'OBbwbBO',
+    '.OBwBO.',
+    '..OgO..',
+    '.OgggO.',
+    '..OOO..',
+  ],
+};
+
+const GOLD_TILE: PixelSpriteDefinition = {
+  palette: { O: '#383024', L: '#f5eedc', S: '#d4c8ad', G: '#f5c84c', g: '#b88020' },
+  grid: [
+    '.OOOOO.',
+    'OLLGLLO',
+    'OSGgGSO',
+    'OSSSSSO',
+    '.OOOOO.',
+    '.......',
+    '.......',
+  ],
+};
+
+const MOSSY_MARBLE_TILE: PixelSpriteDefinition = {
+  palette: { O: '#243628', L: '#eff0e1', S: '#c8ccb8', g: '#3e914d', h: '#7ad16b' },
+  grid: [
+    '.OOOOO.',
+    'OghLLSO',
+    'OgSSSSO',
+    'OSSggSO',
+    'OSSSSgO',
+    '.OOOOO.',
+    '.......',
+  ],
+};
+
+const STORM_CLOUD_TUFT: PixelSpriteDefinition = {
+  palette: { O: '#111829', S: '#7c8eb0', s: '#4c5b7a', d: '#2d3752', c: '#70e0ff' },
+  grid: [
+    '..OOO..',
+    '.OSSSO.',
+    'OSScSSO',
+    'OsssssO',
+    '.OdddO.',
+    '..OOO..',
+    '.......',
+  ],
+};
+
+const GRANITE_TILE: PixelSpriteDefinition = {
+  palette: { O: '#121624', L: '#9aa8c4', S: '#626f8c', d: '#353e54' },
+  grid: [
+    '.OOOOO.',
+    'OLLSSSO',
+    'OSSSSSO',
+    'OSSSddO',
+    'OdddddO',
+    '.OOOOO.',
+    '.......',
+  ],
+};
+
+const SPARK_RUNE: PixelSpriteDefinition = {
+  palette: { O: '#0f1629', b: '#256bd6', c: '#66deff', w: '#ebfcff' },
+  grid: [
+    '...O...',
+    '..OcO..',
+    '.OcwcO.',
+    'ObcwcbO',
+    '.OcbcO.',
+    '..ObO..',
+    '...O...',
+  ],
+};
+
+const GOLD_RUNE: PixelSpriteDefinition = {
+  palette: { O: '#121024', g: '#b87d1c', G: '#f7c948', y: '#fff2a6' },
+  grid: [
+    '...O...',
+    '..OGO..',
+    '.OGyGO.',
+    'OgGyGgO',
+    '.OGyGO.',
+    '..OgO..',
+    '...O...',
+  ],
+};
+
+const SAPPHIRE_SHARD: PixelSpriteDefinition = {
+  palette: { O: '#0c1026', b: '#1c5ec9', c: '#6be3ff', w: '#f0fdff' },
+  grid: [
+    '...O...',
+    '..OwO..',
+    '.OcwcO.',
+    '.ObcbO.',
+    '..ObO..',
+    '...O...',
+    '.......',
+  ],
+};
+
+const OBSIDIAN_TILE: PixelSpriteDefinition = {
+  palette: { O: '#080812', S: '#465080', s: '#282d4d', d: '#16182b', G: '#f2c144' },
+  grid: [
+    '.OOOOO.',
+    'OSSSSSO',
+    'OSsGsSO',
+    'OsssssO',
+    'OdddddO',
+    '.OOOOO.',
+    '.......',
+  ],
+};
+
+export const SKY_CITADEL: BiomeDefinition = {
+  id: 'sky_citadel',
+  name: 'Celestial Sky Citadel',
+  subtitle: 'Cloudport → Acropolis → Sky Gardens → Stormspire → Aether Bastion',
+  difficultyRank: 3,
+  difficultyLabel: 'Warden',
+  sectors: 7,
+  baseWallSpeed: 248,
+  maxWallSpeed: 372,
+  baseRotationSpeed: 0.94,
+  ringSpacingScale: 0.89,
+  reverseIntervalScale: 0.72,
+  bpm: 142,
+  unlockTimeSec: 124,
+  stages: [
+    {
+      id: 'sc_cloudport',
+      name: 'Cloudport Terrace',
+      subtitle: 'Stage 1 · Sunlit Harbor',
+      startTimeSec: 0,
+      speedMultiplier: 1.0,
+      rotationMultiplier: 0.98,
+      minMazeTier: 2,
+      ambientParticle: 'cloud',
+      palette: {
+        groundInner: '#366596',
+        groundOuter: '#254a75',
+        groundAccent: '#7ab8eb',
+        horizonFog: '#1a3659',
+        coreFill: '#24466e',
+        coreRim: '#f5dca0',
+        wallFace: '#cfc5ad',
+        wallHighlight: '#faf5e8',
+        wallShadow: '#2b2a38',
+        dividerColor: '#c9bc9f',
+        particleColor: '#ffffff',
+        particleAltColor: '#8ad4ff',
+        uiAccent: '#78d2ff',
+        trailColor: '#a6e4ff',
+      },
+      art: {
+        wallProps: [CLOUDPORT_HYDRANGEA_WALL, CLOUDPORT_BALUSTRADE, CLOUDPORT_LANTERN_PILLAR],
+        dividerPost: MARBLE_SKYGEM_POST,
+        landmarkFrames: makeCircularLandmark('#faf5e6', '#d6cab0', '#8f836b', '#1759a8', '#2f95eb', '#7ee4ff', '#ffffff'),
+        groundProps: [WHITE_CLOUD_TUFT, IVORY_TILE, BLUE_PETAL],
+      },
+    },
+    {
+      id: 'sc_acropolis',
+      name: 'Marble Acropolis',
+      subtitle: 'Stage 2 · Gilded Colonnade',
+      startTimeSec: 10,
+      speedMultiplier: 1.09,
+      rotationMultiplier: 1.07,
+      minMazeTier: 2,
+      ambientParticle: 'sparkle',
+      palette: {
+        groundInner: '#485c7a',
+        groundOuter: '#33435e',
+        groundAccent: '#d9bd78',
+        horizonFog: '#222e45',
+        coreFill: '#2d3b52',
+        coreRim: '#f7cf63',
+        wallFace: '#d9ceb6',
+        wallHighlight: '#fff4cf',
+        wallShadow: '#262433',
+        dividerColor: '#d9ae4c',
+        particleColor: '#ffe484',
+        particleAltColor: '#78dcff',
+        uiAccent: '#f7cf5c',
+        trailColor: '#ffe994',
+      },
+      art: {
+        wallProps: [ACROPOLIS_CRYSTAL_BRAZIER, ACROPOLIS_TEMPLE_ARCH, ACROPOLIS_BANNER_COLONNADE],
+        dividerPost: GOLDEN_TEMPLE_BALUSTER,
+        landmarkFrames: makeCircularLandmark('#fff1b3', '#e0b03f', '#8f6516', '#1652a3', '#3094eb', '#80e5ff', '#fffbe0'),
+        groundProps: [GOLD_TILE, WHITE_CLOUD_TUFT, BLUE_PETAL],
+      },
+    },
+    {
+      id: 'sc_gardens',
+      name: 'Windborne Gardens',
+      subtitle: 'Stage 3 · Hanging Springs',
+      startTimeSec: 22,
+      speedMultiplier: 1.18,
+      rotationMultiplier: 1.16,
+      minMazeTier: 3,
+      ambientParticle: 'petal',
+      palette: {
+        groundInner: '#296361',
+        groundOuter: '#1c474a',
+        groundAccent: '#69c29e',
+        horizonFog: '#133138',
+        coreFill: '#1a4245',
+        coreRim: '#d4e8b5',
+        wallFace: '#bfc4ae',
+        wallHighlight: '#f2f5e6',
+        wallShadow: '#1b2926',
+        dividerColor: '#7eb588',
+        particleColor: '#78d2ff',
+        particleAltColor: '#a6f09e',
+        uiAccent: '#74e3b8',
+        trailColor: '#9cf5d3',
+      },
+      art: {
+        wallProps: [GARDENS_VINE_ARCH, GARDENS_BLOSSOM_PILLAR, GARDENS_WATERFALL_WALL],
+        dividerPost: VINE_MARBLE_POST,
+        landmarkFrames: makeCircularLandmark('#e3edd3', '#9eb08d', '#5c6e52', '#12648f', '#27a3d9', '#7ef2ff', '#ffffff'),
+        groundProps: [BLUE_PETAL, WHITE_CLOUD_TUFT, MOSSY_MARBLE_TILE],
+      },
+    },
+    {
+      id: 'sc_stormspire',
+      name: 'Stormspire Causeway',
+      subtitle: 'Stage 4 · Tempest Ramparts',
+      startTimeSec: 35,
+      speedMultiplier: 1.27,
+      rotationMultiplier: 1.26,
+      minMazeTier: 4,
+      ambientParticle: 'mist',
+      palette: {
+        groundInner: '#232e47',
+        groundOuter: '#161e33',
+        groundAccent: '#5982b8',
+        horizonFog: '#0d1221',
+        coreFill: '#172036',
+        coreRim: '#6bdcff',
+        wallFace: '#4c5775',
+        wallHighlight: '#8ce6ff',
+        wallShadow: '#0d101a',
+        dividerColor: '#5c6b8f',
+        particleColor: '#70e2ff',
+        particleAltColor: '#b3c9eb',
+        uiAccent: '#6bdcff',
+        trailColor: '#91ecff',
+      },
+      art: {
+        wallProps: [STORMSPIRE_LIGHTNING_PYLON, STORMSPIRE_GRANITE_TOWER, STORMSPIRE_THUNDER_RAMPART],
+        dividerPost: ELECTRIC_STORM_PILLAR,
+        landmarkFrames: makeCircularLandmark('#9aaac9', '#5a688a', '#2b344d', '#163d8f', '#2d8be6', '#78ecff', '#f0fdff'),
+        groundProps: [STORM_CLOUD_TUFT, GRANITE_TILE, SPARK_RUNE],
+      },
+    },
+    {
+      id: 'sc_aether_bastion',
+      name: 'Aether Sovereign Bastion',
+      subtitle: 'Stage 5 · Astral Citadel',
+      startTimeSec: 48,
+      speedMultiplier: 1.36,
+      rotationMultiplier: 1.36,
+      minMazeTier: 4,
+      ambientParticle: 'sparkle',
+      palette: {
+        groundInner: '#1c1d38',
+        groundOuter: '#111226',
+        groundAccent: '#6b65a8',
+        horizonFog: '#090917',
+        coreFill: '#14162e',
+        coreRim: '#f7c948',
+        wallFace: '#313761',
+        wallHighlight: '#ffe073',
+        wallShadow: '#090914',
+        dividerColor: '#b88a2e',
+        particleColor: '#ffe073',
+        particleAltColor: '#6be3ff',
+        uiAccent: '#ffd452',
+        trailColor: '#8cebff',
+      },
+      art: {
+        wallProps: [AETHER_CITADEL_TOWER, AETHER_GATEHOUSE, AETHER_BEACON_WALL],
+        dividerPost: SOVEREIGN_BEACON_POST,
+        landmarkFrames: makeCircularLandmark('#ffefab', '#d9a432', '#7a5410', '#1642a8', '#338ef2', '#82eeff', '#fff9d6'),
+        groundProps: [GOLD_RUNE, SAPPHIRE_SHARD, OBSIDIAN_TILE],
+      },
+    },
+  ],
+};

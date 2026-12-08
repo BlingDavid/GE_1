@@ -1,0 +1,21 @@
+{
+  "name": "ge-1",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "GE_1: Radial high-speed endless landscape maze game engine inspired by Super Hexagon",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "simulate": "vitest run tests/autopilot.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}

@@ -1,0 +1,277 @@
+import { describe, expect, it } from 'vitest';
+import { FixedTimestepClock } from '../src/engine/core/clock';
+import type { EngineEvent, InputState } from '../src/engine/core/types';
+import { getSectorArc, shortestAngleDelta } from '../src/engine/math/polar';
+import { GameSimulation } from '../src/engine/world/simulation';
+import { createDefaultGameConfig } from '../src/game/config';
+
+const IDLE: InputState = { left: false, right: false };
+const LEFT: InputState = { left: true, right: false };
+const RIGHT: InputState = { left: false, right: true };
+
+describe('FixedTimestepClock', () => {
+  it('executes fixed steps and clamps huge lag spikes to prevent tunneling', () => {
+    const clock = new FixedTimestepClock(1 / 100, 0.05);
+    let steps = 0;
+    const ran = clock.tick(2.0, () => {
+      steps++;
+    });
+    expect(ran).toBe(5);
+    expect(steps).toBe(5);
+  });
+
+  it('rejects invalid clock parameters', () => {
+    expect(() => new FixedTimestepClock(0)).toThrow(RangeError);
+    expect(() => new FixedTimestepClock(0.05, 0.01)).toThrow(RangeError);
+  });
+});
+
+describe('GameSimulation headless 144fps+ multi-stage core', () => {
+  it('validates EngineConfig and rejects invalid geometry or empty biome lists', () => {
+    const badBiomes = { ...createDefaultGameConfig(), biomes: [] };
+    expect(() => new GameSimulation(badBiomes)).toThrow();
+
+    const badOrbit = { ...createDefaultGameConfig(), coreRadius: 80, playerOrbitRadius: 60 };
+    expect(() => new GameSimulation(badOrbit)).toThrow(RangeError);
+  });
+
+  it('runs deterministically with identical seed and inputs at 240Hz fixed step', () => {
+    const config = createDefaultGameConfig(777);
+    const simA = new GameSimulation(config);
+    const simB = new GameSimulation(config);
+
+    simA.startRun(777);
+    simB.startRun(777);
+
+    for (let i = 0; i < 360; i++) {
+      const input = i % 120 < 60 ? RIGHT : LEFT;
+      simA.step(1 / 240, input);
+      simB.step(1 / 240, input);
+    }
+
+    const snapA = simA.getSnapshot();
+    const snapB = simB.getSnapshot();
+    expect(snapA.elapsedSec).toBeCloseTo(snapB.elapsedSec, 10);
+    expect(snapA.player.angle).toBeCloseTo(snapB.player.angle, 10);
+    expect(snapA.worldAngle).toBeCloseTo(snapB.worldAngle, 10);
+    expect(snapA.walls.length).toBe(snapB.walls.length);
+  });
+
+  it('triggers gameover and emits player_hit when an incoming wall hits the adventurer', () => {
+    const config = createDefaultGameConfig(123);
+    const sim = new GameSimulation(config);
+    const events: EngineEvent[] = [];
+    sim.onEvent((e) => events.push(e));
+
+    sim.startRun(123);
+    sim.clearObstaclesForTest();
+
+    sim.injectWallForTest({
+      sector: 0,
+      sectorCount: 6,
+      distance: config.playerOrbitRadius + 25,
+      thickness: 24,
+      stageId: 'ek_village',
+    });
+
+    for (let i = 0; i < 120; i++) {
+      sim.step(1 / 240, IDLE);
+      if (sim.getSnapshot().phase === 'gameover') break;
+    }
+
+    const snap = sim.getSnapshot();
+    expect(snap.phase).toBe('gameover');
+    expect(snap.player.alive).toBe(false);
+    expect(events.some((e) => e.type === 'player_hit')).toBe(true);
+  });
+
+  it('allows safe passage through an open gap and increments wallsCleared', () => {
+    const config = createDefaultGameConfig(123);
+    const sim = new GameSimulation(config);
+    sim.startRun(123);
+    sim.clearObstaclesForTest();
+
+    for (let s = 1; s < 6; s++) {
+      sim.injectWallForTest({
+        sector: s,
+        sectorCount: 6,
+        distance: config.playerOrbitRadius + 20,
+        thickness: 24,
+        stageId: 'ek_village',
+      });
+    }
+
+    for (let i = 0; i < 180; i++) {
+      sim.step(1 / 240, IDLE);
+    }
+
+    const snap = sim.getSnapshot();
+    expect(snap.phase).toBe('playing');
+    expect(snap.player.alive).toBe(true);
+    expect(snap.wallsCleared).toBe(5);
+  });
+
+  it('applies forgiving side-slide instead of killing player brushing a wall flank', () => {
+    const config = createDefaultGameConfig(123);
+    const sim = new GameSimulation(config);
+    sim.startRun(123);
+    sim.clearObstaclesForTest();
+
+    sim.injectWallForTest({
+      sector: 1,
+      sectorCount: 6,
+      distance: config.playerOrbitRadius - 10,
+      thickness: 36,
+      stageId: 'ek_village',
+    });
+
+    for (let i = 0; i < 30; i++) {
+      sim.step(1 / 240, RIGHT);
+    }
+
+    const snap = sim.getSnapshot();
+    expect(snap.phase).toBe('playing');
+    expect(snap.player.alive).toBe(true);
+    const sector1Start = getSectorArc(1, 6).start;
+    expect(shortestAngleDelta(snap.player.angle, sector1Start)).toBeGreaterThan(0);
+  });
+
+  it('guides the player along radial corridor dividers without killing them', () => {
+    const config = createDefaultGameConfig(123);
+    const sim = new GameSimulation(config);
+    sim.startRun(123);
+    sim.clearObstaclesForTest();
+
+    sim.injectDividerForTest({
+      boundaryIndex: 1,
+      sectorCount: 6,
+      innerDistance: config.playerOrbitRadius - 20,
+      outerDistance: config.playerOrbitRadius + 80,
+      halfWidthRad: 0.042,
+      stageId: 'ek_village',
+    });
+
+    for (let i = 0; i < 80; i++) {
+      sim.step(1 / 240, RIGHT);
+    }
+
+    const snap = sim.getSnapshot();
+    expect(snap.phase).toBe('playing');
+    expect(snap.player.alive).toBe(true);
+    expect(sim.getPlayerSector()).toBe(0);
+  });
+
+  it('progresses through all 5 medieval stages of Emerald Kingdom (Village -> Castle -> Forest -> Dark Forest -> Fortress)', () => {
+    const config = createDefaultGameConfig(999);
+    const sim = new GameSimulation(config);
+    const stageHistory: string[] = [];
+
+    sim.onEvent((e) => {
+      if (e.type === 'stage_changed') {
+        stageHistory.push(e.toStageId);
+      }
+    });
+
+    sim.setStartBiome(0, false); // Stay in Emerald Kingdom to walk all 5 stages
+    sim.startRun(999);
+    sim.clearObstaclesForTest();
+
+    expect(sim.getSnapshot().stage.id).toBe('ek_village');
+    const initialSpeed = sim.getSnapshot().wallSpeed;
+
+    // Advance 52 seconds at 240Hz -> walks Village (0s) -> Castle (10s) -> Forest (22s) -> Dark Forest (35s) -> Fortress (48s)
+    for (let i = 0; i < 52 * 240; i++) {
+      sim.step(1 / 240, IDLE);
+    }
+
+    const finalSnap = sim.getSnapshot();
+    expect(stageHistory).toEqual([
+      'ek_castle',
+      'ek_forest',
+      'ek_dark_forest',
+      'ek_enemy_castle',
+    ]);
+    expect(finalSnap.stage.id).toBe('ek_enemy_castle');
+    expect(finalSnap.stageIndex).toBe(4);
+    expect(finalSnap.mazeTier).toBe(4);
+    expect(finalSnap.wallSpeed).toBeGreaterThan(initialSpeed);
+
+    // Pause freezes time; restart cleanly resets stage to 0 while keeping bestTimeSec
+    const beforePause = finalSnap.elapsedSec;
+    sim.pause();
+    for (let i = 0; i < 120; i++) {
+      sim.step(1 / 240, RIGHT);
+    }
+    expect(sim.getSnapshot().phase).toBe('paused');
+    expect(sim.getSnapshot().elapsedSec).toBe(beforePause);
+
+    sim.startRun(1000);
+    const resetSnap = sim.getSnapshot();
+    expect(resetSnap.stage.id).toBe('ek_village');
+    expect(resetSnap.stageIndex).toBe(0);
+    expect(resetSnap.bestTimeSec).toBeCloseTo(52, 4);
+  });
+
+  it('executes 10,000 fixed simulation steps well within 144fps+ CPU budget (< 150ms total)', () => {
+    const config = createDefaultGameConfig(555);
+    const sim = new GameSimulation(config);
+    sim.startRun(555);
+    sim.clearObstaclesForTest();
+
+    // Populate a realistic high-density obstacle load (24 walls + 6 dividers)
+    for (let i = 0; i < 24; i++) {
+      sim.injectWallForTest({
+        sector: (i % 5) + 1,
+        sectorCount: 6,
+        distance: 140 + i * 28,
+        thickness: 24,
+        stageId: 'ek_village',
+      });
+    }
+    for (let i = 0; i < 6; i++) {
+      sim.injectDividerForTest({
+        boundaryIndex: i,
+        sectorCount: 6,
+        innerDistance: 150 + i * 30,
+        outerDistance: 210 + i * 30,
+        halfWidthRad: 0.042,
+        stageId: 'ek_village',
+      });
+    }
+
+    const t0 = performance.now();
+    for (let i = 0; i < 10000; i++) {
+      sim.step(1 / 240, IDLE);
+    }
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(150);
+  });
+
+  it('transitions across all 4 medieval landscapes in Endless Odyssey mode with escalating difficulty', () => {
+    const config = createDefaultGameConfig(314);
+    const sim = new GameSimulation(config);
+    const visitedBiomes: string[] = [];
+
+    sim.onEvent((e) => {
+      if (e.type === 'biome_changed') {
+        visitedBiomes.push(e.toBiomeId);
+      }
+    });
+
+    sim.setStartBiome(0, true);
+    sim.startRun(314);
+    sim.clearObstaclesForTest();
+
+    // Advance 195s at 240Hz -> unlocks harvest_realm (62s), sky_citadel (124s), moon_dominion (186s)
+    for (let i = 0; i < 195 * 240; i++) {
+      sim.step(1 / 240, IDLE);
+    }
+
+    const snap = sim.getSnapshot();
+    expect(visitedBiomes).toEqual(['harvest_realm', 'sky_citadel', 'moon_dominion']);
+    expect(snap.biome.id).toBe('moon_dominion');
+    expect(snap.biome.difficultyRank).toBe(4);
+    expect(snap.biome.sectors).toBe(8);
+    expect(snap.wallSpeed).toBeGreaterThan(280);
+  });
+});
