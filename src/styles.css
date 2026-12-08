@@ -201,6 +201,26 @@ body {
   font-size: 0.58rem;
 }
 
+.fireball-hud.witchfire .fireball-label {
+  color: #7dff78;
+}
+
+.fireball-hud.witchfire .fireball-btn:hover:not(:disabled) {
+  border-color: #54eb62;
+}
+
+.fireball-hud.witchfire .fireball-pip {
+  background: #28d948;
+  border-color: #071f0e;
+  box-shadow: inset 2px 2px 0 #e0ff9c, 0 0 6px rgba(68, 230, 82, 0.58);
+}
+
+.fireball-hud.witchfire .fireball-pip.spent {
+  background: #1b291f;
+  border-color: #0b140d;
+  box-shadow: none;
+}
+
 .perf-pill {
   position: absolute;
   bottom: 12px;
@@ -423,20 +443,20 @@ body {
 
 .skin-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .skin-option {
   appearance: none;
-  padding: 8px 10px;
+  padding: 9px 12px;
   background: rgba(255, 244, 214, 0.05);
   border: 2px solid rgba(184, 140, 82, 0.35);
   color: var(--text-primary);
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 11px;
   text-align: left;
   transition: background 120ms ease, border-color 120ms ease;
 }
@@ -459,10 +479,30 @@ body {
   flex-shrink: 0;
 }
 
+.skin-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .skin-option-name {
   font-family: var(--font-pixel);
-  font-size: 0.66rem;
+  font-size: 0.72rem;
   line-height: 1.25;
+}
+
+.skin-option-meta {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.skin-option-meta.red-fire {
+  color: #ff9c54;
+}
+
+.skin-option-meta.green-fire {
+  color: #7dff78;
 }
 
 .biome-grid {

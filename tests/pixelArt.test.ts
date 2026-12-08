@@ -63,9 +63,9 @@ describe('16-bit medieval pixel-art landscape & character atlas integrity', () =
     }
   });
 
-  it('verifies every Wizard skin frame (Verdant Wizard, Moon Wizard, Ember Sage) is well-formed 32x32 pixel art', () => {
+  it('verifies both 32x32 Spellcaster skins (Master Wizard & Elder Witch) are well-formed 32x32 pixel art', () => {
     const defs = getAllCharacterSpriteDefinitions();
-    expect(Object.keys(defs).length).toBe(15);
+    expect(Object.keys(defs).length).toBe(10);
 
     for (const [name, def] of Object.entries(defs)) {
       assertValidSpriteGrid(name, def, 32);

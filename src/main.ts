@@ -14,10 +14,9 @@ import { createDefaultGameConfig } from './game/config';
 
 const BEST_TIME_STORAGE_KEY = 'ge1_wildward_best_time_sec';
 
-const SKIN_OPTIONS: readonly { id: AdventurerSkin; label: string }[] = [
-  { id: 'verdant_wizard', label: 'Verdant Wizard' },
-  { id: 'moon_wizard', label: 'Moon Wizard' },
-  { id: 'ember_wizard', label: 'Ember Sage' },
+const SKIN_OPTIONS: readonly { id: AdventurerSkin; label: string; meta: string }[] = [
+  { id: 'master_wizard', label: 'Master Wizard', meta: 'Red Fireball' },
+  { id: 'elder_witch', label: 'Elder Witch', meta: 'Green Fireball' },
 ];
 
 function formatTime(sec: number): string {
@@ -107,7 +106,7 @@ function bootstrap(): void {
   previewAtlas.precompileBiomes(LANDSCAPE_BIOMES);
 
   let selectedBiomeIndex = 0;
-  let selectedSkin: AdventurerSkin = 'verdant_wizard';
+  let selectedSkin: AdventurerSkin = 'master_wizard';
   let storedBestTime = loadBestTime();
   let runBeatRecord = false;
   let lastRenderedPhase: GamePhase | null = null;
@@ -182,6 +181,8 @@ function bootstrap(): void {
     hudStageLabel.textContent = `Stage ${snapshot.stageIndex + 1}/${snapshot.biome.stages.length} · ${snapshot.stage.name}`;
     hudBiomeProgress.style.width = `${Math.round(snapshot.stageProgress * 100)}%`;
 
+    hudFireball.classList.toggle('witchfire', snapshot.player.skin === 'elder_witch');
+
     if (snapshot.fireballCharges !== lastFireballCharges) {
       lastFireballCharges = snapshot.fireballCharges;
       renderFireballPips(snapshot.fireballCharges, snapshot.maxFireballCharges);
@@ -236,12 +237,21 @@ function bootstrap(): void {
       thumb.alt = option.label;
       thumb.src = previewSprites.getFrame('run0', option.id).toDataURL();
 
+      const body = document.createElement('span');
+      body.className = 'skin-option-body';
+
       const label = document.createElement('span');
       label.className = 'skin-option-name';
       label.textContent = option.label;
 
+      const meta = document.createElement('span');
+      meta.className = `skin-option-meta ${option.id === 'elder_witch' ? 'green-fire' : 'red-fire'}`;
+      meta.textContent = option.meta;
+
+      body.appendChild(label);
+      body.appendChild(meta);
       btn.appendChild(thumb);
-      btn.appendChild(label);
+      btn.appendChild(body);
 
       btn.addEventListener('click', () => {
         selectedSkin = option.id;

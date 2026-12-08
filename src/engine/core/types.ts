@@ -4,7 +4,9 @@ export type MazeTier = 1 | 2 | 3 | 4;
 
 export type AmbientParticleKind = 'petal' | 'leaf' | 'cloud' | 'sparkle' | 'ember' | 'mist';
 
-export type AdventurerSkin = 'verdant_wizard' | 'moon_wizard' | 'ember_wizard';
+export type AdventurerSkin = 'master_wizard' | 'elder_witch';
+
+export type FireballElement = 'red' | 'green';
 
 export type DifficultyLabel = 'Apprentice' | 'Knight' | 'Warden' | 'Sovereign';
 
@@ -177,6 +179,8 @@ export interface FireballProjectile {
   radius: number;
   /** Angular collision half-width (radians) */
   angularHalfWidth: number;
+  /** Fireball color element ('red' for Master Wizard, 'green' for Elder Witch) */
+  element: FireballElement;
   /** Animation phase accumulator */
   ageSec: number;
 }
@@ -190,6 +194,7 @@ export interface WallExplosion {
   sectorCount: number;
   innerDistance: number;
   outerDistance: number;
+  element: FireballElement;
   ageSec: number;
   durationSec: number;
 }

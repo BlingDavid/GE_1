@@ -14,7 +14,7 @@
   2. **Sunlit Harvest Realm** *(Knight · 6 Lanes · 134 BPM)*: Millstone Hamlet → Golden Abbey → Autumn Briarwood → Bramble Hollow → Cinder Keep.
   3. **Celestial Sky Citadel** *(Warden · 7 Lanes · 142 BPM)*: Cloudport Terrace → Marble Acropolis → Windborne Gardens → Stormspire Causeway → Aether Sovereign Bastion.
   4. **Moonlit Crystal Dominion** *(Sovereign · 8 Lanes · 152 BPM)*: Starlight Glade → Moonstone Sanctuary → Twisted Violet Weald → Abyssal Crystal Cavern → Eclipse Citadel.
-- **Three Selectable 32×32 Animated Pixel Wizards:** *Verdant Wizard*, *Moon Wizard*, and *Ember Sage*.
+- **Two Selectable 32×32 Animated Pixel Spellcasters:** *Master Wizard* (shoots Red Fireballs) and *Elder Witch* (shoots Green Witchfire Fireballs).
 
 ## Quickstart
 

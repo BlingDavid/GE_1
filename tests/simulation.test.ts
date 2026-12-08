@@ -324,20 +324,21 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
       stageId: 'ek_village',
     });
 
-    // Cast fireball: consumes 1 charge (5 -> 4) and spawns projectile
+    // Cast fireball as Master Wizard: consumes 1 charge (5 -> 4) and spawns a red fireball
     expect(sim.castFireball()).toBe(true);
     expect(sim.getSnapshot().fireballCharges).toBe(4);
     expect(sim.getSnapshot().fireballs.length).toBe(1);
+    expect(sim.getSnapshot().fireballs[0]!.element).toBe('red');
 
     // Immediate double-tap during cooldown should not accidentally burn a second charge
     expect(sim.castFireball()).toBe(false);
 
-    // Step forward 0.6s: fireball hits & destroys wall in flames, and wizard passes straight through safely!
-    let sawExplosion = false;
+    // Step forward 0.6s: fireball hits & destroys wall in red flames, and wizard passes straight through safely!
+    let sawRedExplosion = false;
     for (let i = 0; i < 144; i++) {
       sim.step(1 / 240, IDLE);
-      if (sim.getSnapshot().explosions.length > 0) {
-        sawExplosion = true;
+      if (sim.getSnapshot().explosions.some((e) => e.element === 'red')) {
+        sawRedExplosion = true;
       }
     }
 
@@ -346,7 +347,7 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(afterPass.player.alive).toBe(true);
     expect(afterPass.walls.length).toBe(0);
     expect(afterPass.wallsCleared).toBe(1);
-    expect(sawExplosion).toBe(true);
+    expect(sawRedExplosion).toBe(true);
     expect(events.some((e) => e.type === 'fireball_cast' && e.remainingCharges === 4)).toBe(true);
     expect(events.some((e) => e.type === 'wall_destroyed' && e.sector === 0)).toBe(true);
 
@@ -359,10 +360,33 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     for (let t = 0; t < 48; t++) sim.step(1 / 240, IDLE);
     expect(sim.castFireball()).toBe(false);
 
-    // Restarting restores all 5 charges cleanly
+    // Switch to Elder Witch & restart: restores all 5 charges and shoots green witchfire fireballs & explosions
+    sim.setAdventurerSkin('elder_witch');
     sim.startRun(89);
+    sim.clearObstaclesForTest();
     expect(sim.getSnapshot().fireballCharges).toBe(5);
-    expect(sim.getSnapshot().fireballs.length).toBe(0);
-    expect(sim.getSnapshot().explosions.length).toBe(0);
+    expect(sim.getSnapshot().player.skin).toBe('elder_witch');
+
+    sim.injectWallForTest({
+      sector: 0,
+      sectorCount: 6,
+      distance: config.playerOrbitRadius + 65,
+      thickness: config.wallThickness,
+      stageId: 'ek_village',
+    });
+
+    expect(sim.castFireball()).toBe(true);
+    expect(sim.getSnapshot().fireballs[0]!.element).toBe('green');
+
+    let sawGreenExplosion = false;
+    for (let i = 0; i < 144; i++) {
+      sim.step(1 / 240, IDLE);
+      if (sim.getSnapshot().explosions.some((e) => e.element === 'green')) {
+        sawGreenExplosion = true;
+      }
+    }
+    expect(sawGreenExplosion).toBe(true);
+    expect(sim.getSnapshot().phase).toBe('playing');
+    expect(sim.getSnapshot().walls.length).toBe(0);
   });
 });

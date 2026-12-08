@@ -102,7 +102,7 @@ export class GameSimulation {
 
   private nextEntityId = 1;
   private spawnFrontier = 0;
-  private selectedSkin: AdventurerSkin = 'verdant_wizard';
+  private selectedSkin: AdventurerSkin = 'master_wizard';
   private readonly maxFireballCharges: number;
   private fireballCharges: number;
   private fireballCooldownSec = 0;
@@ -113,7 +113,7 @@ export class GameSimulation {
     facing: 1,
     animTime: 0,
     alive: true,
-    skin: 'verdant_wizard',
+    skin: 'master_wizard',
     trail: Array.from({ length: DEFAULT_TRAIL_LENGTH }, () => Math.PI / 6),
   };
 
@@ -304,6 +304,7 @@ export class GameSimulation {
       speed: FIREBALL_SPEED,
       radius: FIREBALL_RADIUS,
       angularHalfWidth: FIREBALL_ANGULAR_HALF_WIDTH,
+      element: this.player.skin === 'elder_witch' ? 'green' : 'red',
       ageSec: 0,
     });
 
@@ -728,6 +729,7 @@ export class GameSimulation {
           sectorCount: destroyed.sectorCount,
           innerDistance: destroyed.distance,
           outerDistance: destroyed.distance + destroyed.thickness,
+          element: fb.element,
           ageSec: 0,
           durationSec: WALL_EXPLOSION_DURATION_SEC,
         });

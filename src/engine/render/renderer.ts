@@ -34,7 +34,7 @@ const PARTICLE_COUNT = 34;
 const GROUND_PROP_COUNT = 28;
 const VIRTUAL_PIXEL_HEIGHT = 440;
 
-const FIREBALL_PALETTE: Record<string, string> = {
+const FIREBALL_RED_PALETTE: Record<string, string> = {
   O: '#240908',
   r: '#b81d18',
   R: '#eb4921',
@@ -43,49 +43,57 @@ const FIREBALL_PALETTE: Record<string, string> = {
   w: '#fffbe0',
 };
 
-const FIREBALL_FRAME_0: PixelSpriteDefinition = {
-  palette: FIREBALL_PALETTE,
-  grid: [
-    '......OOOO......',
-    '....OORooROO....',
-    '...ORoyyyyoRO...',
-    '..ORoywwwwyoRO..',
-    '..OoywwwwwwoRO..',
-    '..OoywwwwwwyoO..',
-    '..ORoyyyyyyoRO..',
-    '...ORooyyooRO...',
-    '...OrRooooRrO...',
-    '....OrRRoRrO....',
-    '....OrrRrrrO....',
-    '.....OrrRrO.....',
-    '.....Or.rrO.....',
-    '......O..O......',
-    '................',
-    '................',
-  ],
+const FIREBALL_GREEN_PALETTE: Record<string, string> = {
+  O: '#071f0e',
+  r: '#137a2e',
+  R: '#24b845',
+  o: '#54eb5e',
+  y: '#c7ff66',
+  w: '#f3ffe0',
 };
 
-const FIREBALL_FRAME_1: PixelSpriteDefinition = {
-  palette: FIREBALL_PALETTE,
-  grid: [
-    '.....OOOOOO.....',
-    '....ORooooRO....',
-    '...ORoyyyyoRO...',
-    '..OoywwwwwwyoO..',
-    '..OoywwwwwwyoO..',
-    '..ORoywwwwyoRO..',
-    '..ORooyyyooRO...',
-    '...OrRooooRrO...',
-    '...OrrRRoRrrO...',
-    '....OrrRrrrO....',
-    '.....OrRrrO.....',
-    '....Or..rRO.....',
-    '....O....O......',
-    '................',
-    '................',
-    '................',
-  ],
-};
+const FIREBALL_GRID_0: readonly string[] = [
+  '......OOOO......',
+  '....OORooROO....',
+  '...ORoyyyyoRO...',
+  '..ORoywwwwyoRO..',
+  '..OoywwwwwwoRO..',
+  '..OoywwwwwwyoO..',
+  '..ORoyyyyyyoRO..',
+  '...ORooyyooRO...',
+  '...OrRooooRrO...',
+  '....OrRRoRrO....',
+  '....OrrRrrrO....',
+  '.....OrrRrO.....',
+  '.....Or.rrO.....',
+  '......O..O......',
+  '................',
+  '................',
+];
+
+const FIREBALL_GRID_1: readonly string[] = [
+  '.....OOOOOO.....',
+  '....ORooooRO....',
+  '...ORoyyyyoRO...',
+  '..OoywwwwwwyoO..',
+  '..OoywwwwwwyoO..',
+  '..ORoywwwwyoRO..',
+  '..ORooyyyooRO...',
+  '...OrRooooRrO...',
+  '...OrrRRoRrrO...',
+  '....OrrRrrrO....',
+  '.....OrRrrO.....',
+  '....Or..rRO.....',
+  '....O....O......',
+  '................',
+  '................',
+  '................',
+];
+
+const FIREBALL_RED_0: PixelSpriteDefinition = { palette: FIREBALL_RED_PALETTE, grid: FIREBALL_GRID_0 };
+const FIREBALL_RED_1: PixelSpriteDefinition = { palette: FIREBALL_RED_PALETTE, grid: FIREBALL_GRID_1 };
+const FIREBALL_GREEN_0: PixelSpriteDefinition = { palette: FIREBALL_GREEN_PALETTE, grid: FIREBALL_GRID_0 };
+const FIREBALL_GREEN_1: PixelSpriteDefinition = { palette: FIREBALL_GREEN_PALETTE, grid: FIREBALL_GRID_1 };
 
 /**
  * Ultra-fast 144fps+ circular 32-bit pixel-buffer Canvas 2D renderer.
@@ -104,7 +112,8 @@ export class CanvasRenderer {
   private readonly config: EngineConfig;
   private readonly spriteBank = new AdventurerSpriteBank();
   private readonly stageAtlas = new StageSpriteAtlas();
-  private readonly fireballFrames: readonly [HTMLCanvasElement, HTMLCanvasElement];
+  private readonly fireballRedFrames: readonly [HTMLCanvasElement, HTMLCanvasElement];
+  private readonly fireballGreenFrames: readonly [HTMLCanvasElement, HTMLCanvasElement];
   private readonly particles: AmbientParticle[] = [];
   private readonly groundProps: GroundProp[] = [];
 
@@ -144,9 +153,13 @@ export class CanvasRenderer {
     this.activePalette = { ...firstStage.palette };
 
     this.stageAtlas.precompileBiomes(config.biomes);
-    this.fireballFrames = [
-      compileRefined32BitSprite(FIREBALL_FRAME_0),
-      compileRefined32BitSprite(FIREBALL_FRAME_1),
+    this.fireballRedFrames = [
+      compileRefined32BitSprite(FIREBALL_RED_0),
+      compileRefined32BitSprite(FIREBALL_RED_1),
+    ];
+    this.fireballGreenFrames = [
+      compileRefined32BitSprite(FIREBALL_GREEN_0),
+      compileRefined32BitSprite(FIREBALL_GREEN_1),
     ];
     this.initParticles();
     this.initGroundProps();
@@ -744,8 +757,9 @@ export class CanvasRenderer {
   private drawFireball(ctx: CanvasRenderingContext2D, fb: FireballProjectile): void {
     const cosA = Math.cos(fb.angle);
     const sinA = Math.sin(fb.angle);
+    const isGreen = fb.element === 'green';
 
-    // Blazing pixel spark trail behind the fireball
+    // Blazing pixel spark trail behind the fireball (green witchfire for Elder Witch, red-orange for Master Wizard)
     for (let i = 1; i <= 5; i++) {
       const trailR = fb.distance - i * 8.5;
       if (trailR < this.config.coreRadius) continue;
@@ -755,7 +769,11 @@ export class CanvasRenderer {
       const tx = cosA * trailR - sinA * jitter;
       const ty = sinA * trailR + cosA * jitter;
 
-      ctx.fillStyle = i <= 2 ? '#ffe66d' : i <= 4 ? '#ff7b24' : '#c9261c';
+      if (isGreen) {
+        ctx.fillStyle = i <= 2 ? '#d9ff80' : i <= 4 ? '#44e652' : '#138a36';
+      } else {
+        ctx.fillStyle = i <= 2 ? '#ffe66d' : i <= 4 ? '#ff7b24' : '#c9261c';
+      }
       ctx.globalAlpha = t * 0.85;
       ctx.fillRect(tx - size * 0.5, ty - size * 0.5, size, size);
     }
@@ -763,7 +781,8 @@ export class CanvasRenderer {
 
     // Animated 32-bit fireball sprite pointing radially outward!
     const frameIdx = Math.floor(fb.ageSec * 18) % 2;
-    const sprite = this.fireballFrames[frameIdx as 0 | 1];
+    const frames = isGreen ? this.fireballGreenFrames : this.fireballRedFrames;
+    const sprite = frames[frameIdx as 0 | 1];
     const size = 28;
     const px = cosA * fb.distance;
     const py = sinA * fb.distance;
@@ -776,17 +795,18 @@ export class CanvasRenderer {
   }
 
   /**
-   * Renders a juicy multi-stage 32-bit pixel flame explosion across a destroyed curved wall arc:
-   * bright initial blast arc -> billowing crimson/orange/gold pixel flame plumes -> scattering embers.
+   * Renders a juicy multi-stage 32-bit pixel flame explosion across a destroyed curved wall arc
+   * in either fiery crimson-orange (Master Wizard) or radiant emerald witchfire (Elder Witch).
    */
   private drawWallExplosion(ctx: CanvasRenderingContext2D, exp: WallExplosion): void {
     const progress = Math.min(1, Math.max(0, exp.ageSec / exp.durationSec));
     const fade = 1 - progress;
+    const isGreen = exp.element === 'green';
     const { start, end } = getSectorArc(exp.sector, exp.sectorCount);
     const midR = (exp.innerDistance + exp.outerDistance) * 0.5;
     const thickness = exp.outerDistance - exp.innerDistance;
 
-    // 1. Initial white-gold blast shockwave along the destroyed curved arc
+    // 1. Initial bright blast shockwave along the destroyed curved arc
     if (progress < 0.35) {
       const flashAlpha = (1 - progress / 0.35) * 0.85;
       const expand = progress * 26;
@@ -794,7 +814,11 @@ export class CanvasRenderer {
       ctx.arc(0, 0, exp.outerDistance + expand, start, end);
       ctx.arc(0, 0, Math.max(this.config.coreRadius * 0.5, exp.innerDistance - expand * 0.5), end, start, true);
       ctx.closePath();
-      ctx.fillStyle = progress < 0.14 ? '#fff6cc' : '#ff8c2b';
+      if (isGreen) {
+        ctx.fillStyle = progress < 0.14 ? '#f2ffd9' : '#4ce65e';
+      } else {
+        ctx.fillStyle = progress < 0.14 ? '#fff6cc' : '#ff8c2b';
+      }
       ctx.globalAlpha = flashAlpha;
       ctx.fill();
     }
@@ -808,32 +832,38 @@ export class CanvasRenderer {
       const angleOffset = Math.sin(seed) * 0.04 * progress;
       const a = start + t * arcSpan + angleOffset;
 
-      // Plumes billow radially outward & scatter as they burn out
       const radialDrift = (Math.cos(seed * 1.7) * 0.5 + 0.55) * progress * (thickness * 1.45);
       const r = midR + radialDrift;
       const px = Math.cos(a) * r;
       const py = Math.sin(a) * r;
 
-      // Size swells rapidly then shrinks cleanly to embers
       const swell = progress < 0.28 ? 0.55 + (progress / 0.28) * 0.65 : 1.2 * (1 - (progress - 0.28) / 0.72);
       const outerSize = Math.max(4, (18 + (seed % 7)) * swell);
       const midSize = outerSize * 0.68;
       const coreSize = outerSize * 0.38;
 
-      // Outer crimson flame block
+      // Outer flame block
       ctx.globalAlpha = Math.min(1, fade * 1.25);
-      ctx.fillStyle = progress > 0.68 ? '#4a211d' : '#c9231a';
+      if (isGreen) {
+        ctx.fillStyle = progress > 0.68 ? '#183b22' : '#138a36';
+      } else {
+        ctx.fillStyle = progress > 0.68 ? '#4a211d' : '#c9231a';
+      }
       ctx.fillRect(px - outerSize * 0.5, py - outerSize * 0.5, outerSize, outerSize);
 
-      // Mid vivid orange flame block
+      // Mid vivid flame block
       if (progress < 0.85) {
-        ctx.fillStyle = '#ff7b1f';
+        ctx.fillStyle = isGreen ? '#45e657' : '#ff7b1f';
         ctx.fillRect(px - midSize * 0.5, py - midSize * 0.5, midSize, midSize);
       }
 
-      // White-yellow superheated flame core
+      // Superheated flame core
       if (progress < 0.58) {
-        ctx.fillStyle = progress < 0.22 ? '#fffbe0' : '#ffe354';
+        if (isGreen) {
+          ctx.fillStyle = progress < 0.22 ? '#f5ffe6' : '#c9ff66';
+        } else {
+          ctx.fillStyle = progress < 0.22 ? '#fffbe0' : '#ffe354';
+        }
         ctx.fillRect(px - coreSize * 0.5, py - coreSize * 0.5, coreSize, coreSize);
       }
 
@@ -843,7 +873,11 @@ export class CanvasRenderer {
       const ex = Math.cos(emberAngle) * emberDist;
       const ey = Math.sin(emberAngle) * emberDist;
       const emberSize = Math.max(2, 5.5 * fade);
-      ctx.fillStyle = i % 2 === 0 ? '#ffe66d' : '#ff6a24';
+      if (isGreen) {
+        ctx.fillStyle = i % 2 === 0 ? '#d9ff78' : '#3ee058';
+      } else {
+        ctx.fillStyle = i % 2 === 0 ? '#ffe66d' : '#ff6a24';
+      }
       ctx.globalAlpha = fade * 0.95;
       ctx.fillRect(ex - emberSize * 0.5, ey - emberSize * 0.5, emberSize, emberSize);
     }
