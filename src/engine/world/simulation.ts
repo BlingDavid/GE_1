@@ -94,7 +94,7 @@ export class GameSimulation {
 
   private nextEntityId = 1;
   private spawnFrontier = 0;
-  private selectedSkin: AdventurerSkin = 'garden_fairy';
+  private selectedSkin: AdventurerSkin = 'verdant_wizard';
 
   private player: PlayerState = {
     angle: Math.PI / 6,
@@ -102,7 +102,7 @@ export class GameSimulation {
     facing: 1,
     animTime: 0,
     alive: true,
-    skin: 'garden_fairy',
+    skin: 'verdant_wizard',
     trail: Array.from({ length: DEFAULT_TRAIL_LENGTH }, () => Math.PI / 6),
   };
 

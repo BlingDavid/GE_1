@@ -15,9 +15,9 @@ import { createDefaultGameConfig } from './game/config';
 const BEST_TIME_STORAGE_KEY = 'ge1_wildward_best_time_sec';
 
 const SKIN_OPTIONS: readonly { id: AdventurerSkin; label: string }[] = [
-  { id: 'garden_fairy', label: 'Garden Fairy' },
-  { id: 'moon_fairy', label: 'Moon Fairy' },
-  { id: 'ranger', label: 'Forest Ranger' },
+  { id: 'verdant_wizard', label: 'Verdant Wizard' },
+  { id: 'moon_wizard', label: 'Moon Wizard' },
+  { id: 'ember_wizard', label: 'Ember Sage' },
 ];
 
 function formatTime(sec: number): string {
@@ -102,7 +102,7 @@ function bootstrap(): void {
   previewAtlas.precompileBiomes(LANDSCAPE_BIOMES);
 
   let selectedBiomeIndex = 0;
-  let selectedSkin: AdventurerSkin = 'garden_fairy';
+  let selectedSkin: AdventurerSkin = 'verdant_wizard';
   let storedBestTime = loadBestTime();
   let runBeatRecord = false;
   let lastRenderedPhase: GamePhase | null = null;

@@ -7,14 +7,14 @@
 - **True Circular Medieval World:** Framed inside an ornate pre-baked wooden-and-gold compass bezel with atmospheric horizon mist, concentric circular elevation rings, curved arc walls, and a pulsing circular central sanctuary medallion.
 - **144fps+ Zero-GC Runtime Architecture:**
   - `240Hz` fixed simulation step (`FixedTimestepClock`) with in-place array compaction and zero per-frame allocations.
-  - Native virtual pixel resolution (`340px` tall) upscaled on the GPU compositor via CSS `image-rendering: pixelated`, eliminating full-screen CPU blits and per-frame circular clipping overhead.
-  - Pre-compiled `StageSpriteAtlas` and `30Hz` throttled HUD updates with a live toggleable performance telemetry pill (`F`).
+  - Native 32-bit virtual pixel resolution (`440px` tall) upscaled on the GPU compositor via CSS `image-rendering: pixelated`, eliminating full-screen CPU blits and per-frame circular clipping overhead.
+  - Pre-compiled 32-bit EPX-refined `StageSpriteAtlas` (`32×32` wall props, `40×40` sanctuary landmarks) and `30Hz` throttled HUD updates with a live toggleable performance telemetry pill (`F`).
 - **Four Complete 5-Stage Medieval Realms (20 Progressive Stages, Escalating Difficulty):**
   1. **Emerald Kingdom** *(Apprentice · 6 Lanes · 124 BPM)*: Cottage Village → Royal Keep → Blossom Forest → Whispering Dark Forest → Dark Lord's Fortress.
   2. **Sunlit Harvest Realm** *(Knight · 6 Lanes · 134 BPM)*: Millstone Hamlet → Golden Abbey → Autumn Briarwood → Bramble Hollow → Cinder Keep.
   3. **Celestial Sky Citadel** *(Warden · 7 Lanes · 142 BPM)*: Cloudport Terrace → Marble Acropolis → Windborne Gardens → Stormspire Causeway → Aether Sovereign Bastion.
   4. **Moonlit Crystal Dominion** *(Sovereign · 8 Lanes · 152 BPM)*: Starlight Glade → Moonstone Sanctuary → Twisted Violet Weald → Abyssal Crystal Cavern → Eclipse Citadel.
-- **Three Selectable 20×20 Animated Pixel Characters:** *Garden Fairy*, *Moon Fairy*, and *Forest Ranger*.
+- **Three Selectable 32×32 Animated Pixel Wizards:** *Verdant Wizard*, *Moon Wizard*, and *Ember Sage*.
 
 ## Quickstart
 

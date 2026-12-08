@@ -4,7 +4,7 @@ export type MazeTier = 1 | 2 | 3 | 4;
 
 export type AmbientParticleKind = 'petal' | 'leaf' | 'cloud' | 'sparkle' | 'ember' | 'mist';
 
-export type AdventurerSkin = 'garden_fairy' | 'moon_fairy' | 'ranger';
+export type AdventurerSkin = 'verdant_wizard' | 'moon_wizard' | 'ember_wizard';
 
 export type DifficultyLabel = 'Apprentice' | 'Knight' | 'Warden' | 'Sovereign';
 

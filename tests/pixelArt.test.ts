@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LANDSCAPE_BIOMES } from '../src/game/biomes';
+import { refineGridTo32Bit } from '../src/engine/render/pixelCompiler';
 import { getAllCharacterSpriteDefinitions } from '../src/engine/render/sprite';
 import type { PixelSpriteDefinition } from '../src/engine/core/types';
 
@@ -62,12 +63,24 @@ describe('16-bit medieval pixel-art landscape & character atlas integrity', () =
     }
   });
 
-  it('verifies every character skin frame (Garden Fairy, Moon Fairy, Ranger) is well-formed 20x20 pixel art', () => {
+  it('verifies every Wizard skin frame (Verdant Wizard, Moon Wizard, Ember Sage) is well-formed 32x32 pixel art', () => {
     const defs = getAllCharacterSpriteDefinitions();
     expect(Object.keys(defs).length).toBe(15);
 
     for (const [name, def] of Object.entries(defs)) {
-      assertValidSpriteGrid(name, def, 20);
+      assertValidSpriteGrid(name, def, 32);
     }
+  });
+
+  it('refines 16x16 landscape props into crisp 32x32 32-bit pixel art and 20x20 landmarks into 40x40', () => {
+    const firstStage = LANDSCAPE_BIOMES[0]!.stages[0]!;
+    const refinedWall = refineGridTo32Bit(firstStage.art.wallProps[0]!);
+    expect(refinedWall.width).toBe(32);
+    expect(refinedWall.height).toBe(32);
+    expect(refinedWall.pixels.some((p) => p !== null && /^#[0-9a-fA-F]{6}$/.test(p))).toBe(true);
+
+    const refinedLandmark = refineGridTo32Bit(firstStage.art.landmarkFrames[0]);
+    expect(refinedLandmark.width).toBe(40);
+    expect(refinedLandmark.height).toBe(40);
   });
 });

@@ -29,15 +29,15 @@ interface GroundProp {
 
 const PARTICLE_COUNT = 34;
 const GROUND_PROP_COUNT = 28;
-const VIRTUAL_PIXEL_HEIGHT = 340;
+const VIRTUAL_PIXEL_HEIGHT = 440;
 
 /**
- * Ultra-fast 144fps+ circular 16-bit pixel-buffer Canvas 2D renderer.
+ * Ultra-fast 144fps+ circular 32-bit pixel-buffer Canvas 2D renderer.
  * Key performance optimizations:
- * 1. Renders directly to the display canvas at native virtual pixel resolution (~600x340) and lets the
- *    GPU compositor upscale crisp nearest-neighbor via CSS `image-rendering: pixelated` — eliminating a full-screen 2560x1440 CPU blit!
+ * 1. Renders directly to the display canvas at crisp 32-bit virtual pixel resolution (~780x440) and lets the
+ *    GPU compositor upscale crisp nearest-neighbor via CSS `image-rendering: pixelated`.
  * 2. Eliminates per-frame `ctx.clip()` circular mask overhead by compositing a pre-baked opaque circular medieval compass bezel.
- * 3. Pre-compiles every landscape & stage pixel-art sprite at startup and reuses all scratch buffers (zero per-frame GC).
+ * 3. Pre-compiles every landscape & stage into 32-bit refined pixel sprites (32x32 walls, 40x40 landmarks) once at startup.
  */
 export class CanvasRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -641,20 +641,20 @@ export class CanvasRenderer {
       : (`run${frameIndex}` as AdventurerFrameKey);
 
     const spriteCanvas = this.spriteBank.getFrame(frameKey, player.skin);
-    const spriteSize = 38;
+    const spriteSize = 42;
 
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(player.angle + Math.PI * 0.5);
 
-    // Subtle crisp bright magic aura + dark ground shadow for instant player tracking against busy foliage
+    // Subtle crisp arcane aura + dark ground shadow for instant wizard tracking
     ctx.beginPath();
-    ctx.arc(0, 0, 18, 0, TWO_PI);
-    ctx.fillStyle = 'rgba(255, 250, 224, 0.22)';
+    ctx.arc(0, 0, 20, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(255, 250, 224, 0.2)';
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(12, 10, 18, 0.58)';
-    ctx.fillRect(-10, spriteSize * 0.26, 20, 5);
+    ctx.fillStyle = 'rgba(12, 10, 18, 0.56)';
+    ctx.fillRect(-11, spriteSize * 0.3, 22, 5);
 
     if (player.facing < 0) {
       ctx.scale(-1, 1);

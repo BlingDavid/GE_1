@@ -23,6 +23,14 @@ export function parseHexRgb(hex: string): RgbColor {
   };
 }
 
+function clampByte(n: number): number {
+  return n < 0 ? 0 : n > 255 ? 255 : Math.round(n);
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  return `#${clampByte(r).toString(16).padStart(2, '0')}${clampByte(g).toString(16).padStart(2, '0')}${clampByte(b).toString(16).padStart(2, '0')}`;
+}
+
 export function lerpHexColor(fromHex: string, toHex: string, t: number): string {
   if (t <= 0.001) return fromHex;
   if (t >= 0.999) return toHex;
@@ -61,7 +69,105 @@ export function blendPalettesInto(
 }
 
 /**
- * Compiles a string-grid pixel sprite into a crisp offscreen HTMLCanvasElement.
+ * Refines a pixel sprite grid into true 32-bit pixel art (2x EPX/Scale2x diagonal smoothing +
+ * hue-shifted top-left specular rim highlights & lower-right ambient shading) with zero blur.
+ * Pure function usable in both headless tests and startup pre-compilation.
+ */
+export function refineGridTo32Bit(def: PixelSpriteDefinition): {
+  width: number;
+  height: number;
+  pixels: (string | null)[];
+} {
+  const srcH = def.grid.length;
+  const srcW = def.grid[0]?.length ?? 0;
+  const dstW = srcW * 2;
+  const dstH = srcH * 2;
+  const pixels: (string | null)[] = new Array(dstW * dstH).fill(null);
+
+  const at = (x: number, y: number): string | null => {
+    if (x < 0 || y < 0 || x >= srcW || y >= srcH) return null;
+    const ch = def.grid[y]![x]!;
+    if (ch === '.' || ch === ' ') return null;
+    return def.palette[ch] ?? null;
+  };
+
+  // Pass 1: Classic EPX / Scale2x pixel-art corner refinement (eliminates blocky 16-bit jaggies cleanly)
+  for (let y = 0; y < srcH; y++) {
+    for (let x = 0; x < srcW; x++) {
+      const p = at(x, y);
+      const a = at(x, y - 1);
+      const b = at(x + 1, y);
+      const c = at(x - 1, y);
+      const d = at(x, y + 1);
+
+      let p1 = p;
+      let p2 = p;
+      let p3 = p;
+      let p4 = p;
+
+      if (a !== d && c !== b) {
+        if (c === a && c !== null) p1 = a;
+        if (a === b && a !== null) p2 = b;
+        if (c === d && c !== null) p3 = c;
+        if (d === b && d !== null) p4 = d;
+      }
+
+      const ox = x * 2;
+      const oy = y * 2;
+      pixels[oy * dstW + ox] = p1;
+      pixels[oy * dstW + (ox + 1)] = p2;
+      pixels[(oy + 1) * dstW + ox] = p3;
+      pixels[(oy + 1) * dstW + (ox + 1)] = p4;
+    }
+  }
+
+  // Pass 2: 32-bit pixel shading pass (subtle warm top-left highlight & cool bottom-right depth on non-outline pixels)
+  const shaded: (string | null)[] = new Array(dstW * dstH).fill(null);
+  const isDarkOutline = (hex: string | null | undefined): boolean => {
+    if (!hex) return true;
+    const { r, g, b } = parseHexRgb(hex);
+    return r + g + b < 95;
+  };
+
+  for (let y = 0; y < dstH; y++) {
+    for (let x = 0; x < dstW; x++) {
+      const col = pixels[y * dstW + x] ?? null;
+      if (!col) continue;
+      if (isDarkOutline(col)) {
+        shaded[y * dstW + x] = col;
+        continue;
+      }
+
+      const up = y > 0 ? pixels[(y - 1) * dstW + x] : null;
+      const left = x > 0 ? pixels[y * dstW + (x - 1)] : null;
+      const down = y < dstH - 1 ? pixels[(y + 1) * dstW + x] : null;
+      const right = x < dstW - 1 ? pixels[y * dstW + (x + 1)] : null;
+
+      const rgb = parseHexRgb(col);
+      // Warm sunlit bevel where a lit edge meets an outline or sky
+      if (isDarkOutline(up) && !isDarkOutline(down)) {
+        shaded[y * dstW + x] = rgbToHex(rgb.r + 16, rgb.g + 14, rgb.b + 8);
+      } else if (isDarkOutline(down) && !isDarkOutline(up)) {
+        // Cool hue-shifted shadow at base edge
+        shaded[y * dstW + x] = rgbToHex(rgb.r - 16, rgb.g - 14, rgb.b - 6);
+      } else if (isDarkOutline(left) && !isDarkOutline(right)) {
+        shaded[y * dstW + x] = rgbToHex(rgb.r + 9, rgb.g + 8, rgb.b + 5);
+      } else if (isDarkOutline(right) && !isDarkOutline(left)) {
+        shaded[y * dstW + x] = rgbToHex(rgb.r - 10, rgb.g - 9, rgb.b - 4);
+      } else if (((x + y) & 1) === 0 && y < dstH * 0.45) {
+        // Subtle 32-bit micro-luster dither on upper canopy/roof surfaces
+        shaded[y * dstW + x] = rgbToHex(rgb.r + 5, rgb.g + 5, rgb.b + 3);
+      } else {
+        shaded[y * dstW + x] = col;
+      }
+    }
+  }
+
+  return { width: dstW, height: dstH, pixels: shaded };
+}
+
+/**
+ * Compiles a native pixel sprite (such as our handcrafted 32x32 wizards) directly to an offscreen canvas.
  */
 export function compilePixelSprite(def: PixelSpriteDefinition): HTMLCanvasElement {
   const height = def.grid.length;
@@ -88,7 +194,30 @@ export function compilePixelSprite(def: PixelSpriteDefinition): HTMLCanvasElemen
 }
 
 /**
- * Pre-compiles and caches all stage pixel-art atlases by stageId for zero-allocation 144fps+ rendering.
+ * Compiles a landscape tile/prop sprite into a pre-baked 32-bit pixel-art canvas (32x32 for wall props, 40x40 for landmarks).
+ */
+export function compileRefined32BitSprite(def: PixelSpriteDefinition): HTMLCanvasElement {
+  const { width, height, pixels } = refineGridTo32Bit(def);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const color = pixels[y * width + x];
+        if (color) {
+          ctx.fillStyle = color;
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+  }
+  return canvas;
+}
+
+/**
+ * Pre-compiles and caches all stage 32-bit pixel-art atlases by stageId for zero-allocation 144fps+ rendering.
  */
 export class StageSpriteAtlas {
   private readonly cache = new Map<string, CompiledStageSprites>();
@@ -109,11 +238,12 @@ export class StageSpriteAtlas {
     let compiled = this.cache.get(stage.id);
     if (!compiled) {
       compiled = {
-        wallProps: stage.art.wallProps.map(compilePixelSprite),
-        dividerPost: compilePixelSprite(stage.art.dividerPost),
+        // Refine 16x16 props -> crisp 32x32 32-bit pixel sprites, 10x10 posts -> 20x20, 20x20 landmarks -> 40x40!
+        wallProps: stage.art.wallProps.map(compileRefined32BitSprite),
+        dividerPost: compileRefined32BitSprite(stage.art.dividerPost),
         landmarkFrames: [
-          compilePixelSprite(stage.art.landmarkFrames[0]),
-          compilePixelSprite(stage.art.landmarkFrames[1]),
+          compileRefined32BitSprite(stage.art.landmarkFrames[0]),
+          compileRefined32BitSprite(stage.art.landmarkFrames[1]),
         ],
         groundProps: stage.art.groundProps.map(compilePixelSprite),
       };
