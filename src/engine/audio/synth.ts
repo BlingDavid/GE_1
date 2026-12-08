@@ -58,6 +58,12 @@ export class AudioSynth {
       case 'stage_changed':
         this.playStageShift();
         break;
+      case 'fireball_cast':
+        this.playFireballCast();
+        break;
+      case 'wall_destroyed':
+        this.playWallExplosion();
+        break;
       case 'rotation_reversed':
         this.playReverseCue();
         break;
@@ -180,6 +186,62 @@ export class AudioSynth {
     gain.connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.21);
+  }
+
+  private playFireballCast(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(740, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(320, now + 0.16);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  private playWallExplosion(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // Punchy low-end boom
+    const boom = this.ctx.createOscillator();
+    const boomGain = this.ctx.createGain();
+    boom.type = 'sawtooth';
+    boom.frequency.setValueAtTime(160, now);
+    boom.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+    boomGain.gain.setValueAtTime(0.15, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    boom.connect(boomGain);
+    boomGain.connect(this.ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.27);
+
+    // Flame crackle noise burst
+    const bufferSize = Math.floor(this.ctx.sampleRate * 0.22);
+    const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(280, now + 0.21);
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.12, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.ctx.destination);
+    noise.start(now);
   }
 
   private playImpact(): void {

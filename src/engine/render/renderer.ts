@@ -2,13 +2,16 @@ import type {
   AmbientParticleKind,
   BiomePalette,
   EngineConfig,
+  FireballProjectile,
+  PixelSpriteDefinition,
   RadialDivider,
   SimulationSnapshot,
   StageDefinition,
+  WallExplosion,
   WallSegment,
 } from '../core/types';
 import { TWO_PI, getSectorArc } from '../math/polar';
-import { StageSpriteAtlas, blendPalettesInto, parseHexRgb } from './pixelCompiler';
+import { StageSpriteAtlas, blendPalettesInto, compileRefined32BitSprite, parseHexRgb } from './pixelCompiler';
 import { AdventurerSpriteBank, type AdventurerFrameKey } from './sprite';
 
 interface AmbientParticle {
@@ -31,6 +34,59 @@ const PARTICLE_COUNT = 34;
 const GROUND_PROP_COUNT = 28;
 const VIRTUAL_PIXEL_HEIGHT = 440;
 
+const FIREBALL_PALETTE: Record<string, string> = {
+  O: '#240908',
+  r: '#b81d18',
+  R: '#eb4921',
+  o: '#ff8a24',
+  y: '#ffe052',
+  w: '#fffbe0',
+};
+
+const FIREBALL_FRAME_0: PixelSpriteDefinition = {
+  palette: FIREBALL_PALETTE,
+  grid: [
+    '......OOOO......',
+    '....OORooROO....',
+    '...ORoyyyyoRO...',
+    '..ORoywwwwyoRO..',
+    '..OoywwwwwwoRO..',
+    '..OoywwwwwwyoO..',
+    '..ORoyyyyyyoRO..',
+    '...ORooyyooRO...',
+    '...OrRooooRrO...',
+    '....OrRRoRrO....',
+    '....OrrRrrrO....',
+    '.....OrrRrO.....',
+    '.....Or.rrO.....',
+    '......O..O......',
+    '................',
+    '................',
+  ],
+};
+
+const FIREBALL_FRAME_1: PixelSpriteDefinition = {
+  palette: FIREBALL_PALETTE,
+  grid: [
+    '.....OOOOOO.....',
+    '....ORooooRO....',
+    '...ORoyyyyoRO...',
+    '..OoywwwwwwyoO..',
+    '..OoywwwwwwyoO..',
+    '..ORoywwwwyoRO..',
+    '..ORooyyyooRO...',
+    '...OrRooooRrO...',
+    '...OrrRRoRrrO...',
+    '....OrrRrrrO....',
+    '.....OrRrrO.....',
+    '....Or..rRO.....',
+    '....O....O......',
+    '................',
+    '................',
+    '................',
+  ],
+};
+
 /**
  * Ultra-fast 144fps+ circular 32-bit pixel-buffer Canvas 2D renderer.
  * Key performance optimizations:
@@ -48,6 +104,7 @@ export class CanvasRenderer {
   private readonly config: EngineConfig;
   private readonly spriteBank = new AdventurerSpriteBank();
   private readonly stageAtlas = new StageSpriteAtlas();
+  private readonly fireballFrames: readonly [HTMLCanvasElement, HTMLCanvasElement];
   private readonly particles: AmbientParticle[] = [];
   private readonly groundProps: GroundProp[] = [];
 
@@ -87,6 +144,10 @@ export class CanvasRenderer {
     this.activePalette = { ...firstStage.palette };
 
     this.stageAtlas.precompileBiomes(config.biomes);
+    this.fireballFrames = [
+      compileRefined32BitSprite(FIREBALL_FRAME_0),
+      compileRefined32BitSprite(FIREBALL_FRAME_1),
+    ];
     this.initParticles();
     this.initGroundProps();
     this.resize();
@@ -301,6 +362,16 @@ export class CanvasRenderer {
 
     for (let i = 0; i < wallCount; i++) {
       this.drawCurvedLandscapeWall(ctx, this.sortedWallsScratch[i]!, pal, snapshot.stage);
+    }
+
+    // 5b. Fiery explosions where walls were obliterated by wizard fireballs
+    for (let i = 0; i < snapshot.explosions.length; i++) {
+      this.drawWallExplosion(ctx, snapshot.explosions[i]!);
+    }
+
+    // 5c. Outward-flying 32-bit pixel fireballs with blazing spark trails
+    for (let i = 0; i < snapshot.fireballs.length; i++) {
+      this.drawFireball(ctx, snapshot.fireballs[i]!);
     }
 
     // 6. Circular Central Sanctuary Medallion + animated 2-frame pixel landmark
@@ -668,6 +739,116 @@ export class CanvasRenderer {
 
     ctx.drawImage(spriteCanvas, -spriteSize * 0.5, -spriteSize * 0.5, spriteSize, spriteSize);
     ctx.restore();
+  }
+
+  private drawFireball(ctx: CanvasRenderingContext2D, fb: FireballProjectile): void {
+    const cosA = Math.cos(fb.angle);
+    const sinA = Math.sin(fb.angle);
+
+    // Blazing pixel spark trail behind the fireball
+    for (let i = 1; i <= 5; i++) {
+      const trailR = fb.distance - i * 8.5;
+      if (trailR < this.config.coreRadius) continue;
+      const t = 1 - i / 6;
+      const size = Math.max(3, t * 9);
+      const jitter = Math.sin(fb.ageSec * 45 + i * 2.1) * 3.2;
+      const tx = cosA * trailR - sinA * jitter;
+      const ty = sinA * trailR + cosA * jitter;
+
+      ctx.fillStyle = i <= 2 ? '#ffe66d' : i <= 4 ? '#ff7b24' : '#c9261c';
+      ctx.globalAlpha = t * 0.85;
+      ctx.fillRect(tx - size * 0.5, ty - size * 0.5, size, size);
+    }
+    ctx.globalAlpha = 1;
+
+    // Animated 32-bit fireball sprite pointing radially outward!
+    const frameIdx = Math.floor(fb.ageSec * 18) % 2;
+    const sprite = this.fireballFrames[frameIdx as 0 | 1];
+    const size = 28;
+    const px = cosA * fb.distance;
+    const py = sinA * fb.distance;
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(fb.angle + Math.PI * 0.5);
+    ctx.drawImage(sprite, -size * 0.5, -size * 0.5, size, size);
+    ctx.restore();
+  }
+
+  /**
+   * Renders a juicy multi-stage 32-bit pixel flame explosion across a destroyed curved wall arc:
+   * bright initial blast arc -> billowing crimson/orange/gold pixel flame plumes -> scattering embers.
+   */
+  private drawWallExplosion(ctx: CanvasRenderingContext2D, exp: WallExplosion): void {
+    const progress = Math.min(1, Math.max(0, exp.ageSec / exp.durationSec));
+    const fade = 1 - progress;
+    const { start, end } = getSectorArc(exp.sector, exp.sectorCount);
+    const midR = (exp.innerDistance + exp.outerDistance) * 0.5;
+    const thickness = exp.outerDistance - exp.innerDistance;
+
+    // 1. Initial white-gold blast shockwave along the destroyed curved arc
+    if (progress < 0.35) {
+      const flashAlpha = (1 - progress / 0.35) * 0.85;
+      const expand = progress * 26;
+      ctx.beginPath();
+      ctx.arc(0, 0, exp.outerDistance + expand, start, end);
+      ctx.arc(0, 0, Math.max(this.config.coreRadius * 0.5, exp.innerDistance - expand * 0.5), end, start, true);
+      ctx.closePath();
+      ctx.fillStyle = progress < 0.14 ? '#fff6cc' : '#ff8c2b';
+      ctx.globalAlpha = flashAlpha;
+      ctx.fill();
+    }
+
+    // 2. Billowing 32-bit pixel flame plumes erupting along the destroyed wall arc
+    const arcSpan = end - start;
+    const plumeCount = 8;
+    for (let i = 0; i < plumeCount; i++) {
+      const t = (i + 0.5) / plumeCount;
+      const seed = exp.id * 19 + i * 31;
+      const angleOffset = Math.sin(seed) * 0.04 * progress;
+      const a = start + t * arcSpan + angleOffset;
+
+      // Plumes billow radially outward & scatter as they burn out
+      const radialDrift = (Math.cos(seed * 1.7) * 0.5 + 0.55) * progress * (thickness * 1.45);
+      const r = midR + radialDrift;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+
+      // Size swells rapidly then shrinks cleanly to embers
+      const swell = progress < 0.28 ? 0.55 + (progress / 0.28) * 0.65 : 1.2 * (1 - (progress - 0.28) / 0.72);
+      const outerSize = Math.max(4, (18 + (seed % 7)) * swell);
+      const midSize = outerSize * 0.68;
+      const coreSize = outerSize * 0.38;
+
+      // Outer crimson flame block
+      ctx.globalAlpha = Math.min(1, fade * 1.25);
+      ctx.fillStyle = progress > 0.68 ? '#4a211d' : '#c9231a';
+      ctx.fillRect(px - outerSize * 0.5, py - outerSize * 0.5, outerSize, outerSize);
+
+      // Mid vivid orange flame block
+      if (progress < 0.85) {
+        ctx.fillStyle = '#ff7b1f';
+        ctx.fillRect(px - midSize * 0.5, py - midSize * 0.5, midSize, midSize);
+      }
+
+      // White-yellow superheated flame core
+      if (progress < 0.58) {
+        ctx.fillStyle = progress < 0.22 ? '#fffbe0' : '#ffe354';
+        ctx.fillRect(px - coreSize * 0.5, py - coreSize * 0.5, coreSize, coreSize);
+      }
+
+      // Flying glowing embers scattering beyond the flame plumes
+      const emberDist = r + (14 + (seed % 18)) * progress;
+      const emberAngle = a + Math.sin(seed * 3.1) * 0.14 * progress;
+      const ex = Math.cos(emberAngle) * emberDist;
+      const ey = Math.sin(emberAngle) * emberDist;
+      const emberSize = Math.max(2, 5.5 * fade);
+      ctx.fillStyle = i % 2 === 0 ? '#ffe66d' : '#ff6a24';
+      ctx.globalAlpha = fade * 0.95;
+      ctx.fillRect(ex - emberSize * 0.5, ey - emberSize * 0.5, emberSize, emberSize);
+    }
+
+    ctx.globalAlpha = 1;
   }
 
   private drawAmbientParticles(

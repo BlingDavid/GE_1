@@ -114,6 +114,8 @@ export interface EngineConfig {
   maxSpeedMultiplier: number;
   /** Ordered list of multi-stage medieval landscapes */
   biomes: readonly BiomeDefinition[];
+  /** Number of fireball ability charges granted per run (default 5) */
+  maxFireballCharges?: number;
   /** Optional deterministic PRNG seed */
   seed?: number;
 }
@@ -160,6 +162,38 @@ export interface RadialDivider {
   stageId: string;
 }
 
+/**
+ * Outward-flying wizard fireball projectile that destroys the incoming wall directly ahead.
+ */
+export interface FireballProjectile {
+  id: number;
+  /** World-frame angle locked at cast time */
+  angle: number;
+  /** Current radial distance from center (world units) */
+  distance: number;
+  /** Outward radial speed (world units/sec) */
+  speed: number;
+  /** Radial collision half-size */
+  radius: number;
+  /** Angular collision half-width (radians) */
+  angularHalfWidth: number;
+  /** Animation phase accumulator */
+  ageSec: number;
+}
+
+/**
+ * Fiery explosion effect left behind where a fireball obliterated a curved wall segment.
+ */
+export interface WallExplosion {
+  id: number;
+  sector: number;
+  sectorCount: number;
+  innerDistance: number;
+  outerDistance: number;
+  ageSec: number;
+  durationSec: number;
+}
+
 export interface MazeChunk {
   name: string;
   tier: MazeTier;
@@ -191,6 +225,8 @@ export interface PlayerState {
 export type EngineEvent =
   | { type: 'run_started'; biomeId: string; stageId: string; seed: number }
   | { type: 'wall_passed'; count: number }
+  | { type: 'fireball_cast'; remainingCharges: number }
+  | { type: 'wall_destroyed'; sector: number; distance: number; remainingCharges: number }
   | { type: 'stage_changed'; biomeId: string; fromStageId: string; toStageId: string; stageIndex: number; stageName: string }
   | { type: 'biome_changed'; fromBiomeId: string; toBiomeId: string; elapsedSec: number }
   | { type: 'tier_changed'; tier: MazeTier }
@@ -217,6 +253,8 @@ export interface SimulationSnapshot {
   landscapeElapsedSec: number;
   bestTimeSec: number;
   wallsCleared: number;
+  fireballCharges: number;
+  maxFireballCharges: number;
   mazeTier: MazeTier;
   biomeIndex: number;
   biome: BiomeDefinition;
@@ -237,6 +275,8 @@ export interface SimulationSnapshot {
   player: Readonly<PlayerState>;
   walls: readonly WallSegment[];
   dividers: readonly RadialDivider[];
+  fireballs: readonly FireballProjectile[];
+  explosions: readonly WallExplosion[];
   endlessMode: boolean;
   seed: number;
 }

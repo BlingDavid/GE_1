@@ -2,6 +2,7 @@ import type { InputState } from '../core/types';
 
 export interface InputActionCallbacks {
   onConfirm?: () => void;
+  onCastFireball?: () => void;
   onPause?: () => void;
   onRestart?: () => void;
   onMute?: () => void;
@@ -9,7 +10,7 @@ export interface InputActionCallbacks {
 
 /**
  * Unified keyboard + pointer/touch controller for GE_1.
- * Supports ArrowLeft/ArrowRight, A/D, and left/right screen-half touch/mouse steering.
+ * Supports ArrowLeft/ArrowRight, A/D, ArrowUp/W/Space fireball cast, and left/right screen-half steering.
  */
 export class InputController {
   private readonly target: HTMLElement;
@@ -43,13 +44,20 @@ export class InputController {
   }
 
   private handleKeyDown = (event: KeyboardEvent): void => {
-    if (event.code === 'ArrowLeft' || event.code === 'ArrowRight' || event.code === 'Space') {
+    if (
+      event.code === 'ArrowLeft' ||
+      event.code === 'ArrowRight' ||
+      event.code === 'ArrowUp' ||
+      event.code === 'Space'
+    ) {
       event.preventDefault();
     }
 
     if (!event.repeat) {
       if (event.code === 'Space' || event.code === 'Enter') {
         this.callbacks.onConfirm?.();
+      } else if (event.code === 'ArrowUp' || event.code === 'KeyW') {
+        this.callbacks.onCastFireball?.();
       } else if (event.code === 'KeyP' || event.code === 'Escape') {
         this.callbacks.onPause?.();
       } else if (event.code === 'KeyR') {

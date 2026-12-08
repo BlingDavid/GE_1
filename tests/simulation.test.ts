@@ -302,4 +302,67 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(sim.getSnapshot().phase).toBe('gameover');
     expect(sim.getSnapshot().player.alive).toBe(false);
   });
+
+  it('grants 5 fireball charges that blow up walls ahead in flames and let the wizard pass through safely', () => {
+    const config = createDefaultGameConfig(88);
+    const sim = new GameSimulation(config);
+    const events: EngineEvent[] = [];
+    sim.onEvent((e) => events.push(e));
+
+    sim.startRun(88);
+    sim.clearObstaclesForTest();
+
+    expect(sim.getSnapshot().fireballCharges).toBe(5);
+    expect(sim.getSnapshot().maxFireballCharges).toBe(5);
+
+    // Place a solid wall directly in front of the wizard in sector 0 (which would normally kill them)
+    sim.injectWallForTest({
+      sector: 0,
+      sectorCount: 6,
+      distance: config.playerOrbitRadius + 65,
+      thickness: config.wallThickness,
+      stageId: 'ek_village',
+    });
+
+    // Cast fireball: consumes 1 charge (5 -> 4) and spawns projectile
+    expect(sim.castFireball()).toBe(true);
+    expect(sim.getSnapshot().fireballCharges).toBe(4);
+    expect(sim.getSnapshot().fireballs.length).toBe(1);
+
+    // Immediate double-tap during cooldown should not accidentally burn a second charge
+    expect(sim.castFireball()).toBe(false);
+
+    // Step forward 0.6s: fireball hits & destroys wall in flames, and wizard passes straight through safely!
+    let sawExplosion = false;
+    for (let i = 0; i < 144; i++) {
+      sim.step(1 / 240, IDLE);
+      if (sim.getSnapshot().explosions.length > 0) {
+        sawExplosion = true;
+      }
+    }
+
+    const afterPass = sim.getSnapshot();
+    expect(afterPass.phase).toBe('playing');
+    expect(afterPass.player.alive).toBe(true);
+    expect(afterPass.walls.length).toBe(0);
+    expect(afterPass.wallsCleared).toBe(1);
+    expect(sawExplosion).toBe(true);
+    expect(events.some((e) => e.type === 'fireball_cast' && e.remainingCharges === 4)).toBe(true);
+    expect(events.some((e) => e.type === 'wall_destroyed' && e.sector === 0)).toBe(true);
+
+    // Spend remaining 4 charges with cooldown spacing, then verify 6th cast fails at 0 charges
+    for (let c = 0; c < 4; c++) {
+      for (let t = 0; t < 48; t++) sim.step(1 / 240, IDLE);
+      expect(sim.castFireball()).toBe(true);
+    }
+    expect(sim.getSnapshot().fireballCharges).toBe(0);
+    for (let t = 0; t < 48; t++) sim.step(1 / 240, IDLE);
+    expect(sim.castFireball()).toBe(false);
+
+    // Restarting restores all 5 charges cleanly
+    sim.startRun(89);
+    expect(sim.getSnapshot().fireballCharges).toBe(5);
+    expect(sim.getSnapshot().fireballs.length).toBe(0);
+    expect(sim.getSnapshot().explosions.length).toBe(0);
+  });
 });

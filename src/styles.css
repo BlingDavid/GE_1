@@ -127,6 +127,80 @@ body {
   text-shadow: 1px 1px 0 #140e0a;
 }
 
+.fireball-hud {
+  position: absolute;
+  bottom: 12px;
+  left: 16px;
+  z-index: 12;
+  pointer-events: auto;
+}
+
+.fireball-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 12px;
+  background: var(--plaque-bg);
+  border: 2px solid var(--plaque-border);
+  box-shadow: 0 3px 0 var(--plaque-shadow);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 90ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.fireball-btn:hover:not(:disabled) {
+  border-color: #ff9c42;
+}
+
+.fireball-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--plaque-shadow);
+}
+
+.fireball-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.fireball-label {
+  font-family: var(--font-pixel);
+  font-size: 0.66rem;
+  color: #ffb85c;
+  letter-spacing: 0.04em;
+}
+
+.fireball-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fireball-pip {
+  width: 11px;
+  height: 11px;
+  background: #ff7b1f;
+  border: 2px solid #240908;
+  box-shadow: inset 2px 2px 0 #fff3a1, 0 0 6px rgba(255, 130, 36, 0.55);
+}
+
+.fireball-pip.spent {
+  background: #2b211c;
+  border-color: #140e0b;
+  box-shadow: none;
+}
+
+.fireball-count {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #ffe8a3;
+}
+
+.fireball-key {
+  font-size: 0.58rem;
+}
+
 .perf-pill {
   position: absolute;
   bottom: 12px;

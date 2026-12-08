@@ -29,6 +29,7 @@ npm run build     # Build static production bundle into dist/
 ## Controls
 
 - **Steer:** `←` / `→` or `A` / `D` (or hold left/right half of screen on touch/pointer devices)
+- **Cast Fireball (5 Charges):** `Space`, `↑`, or `W` (or click the **FIREBALL** HUD button to blast walls ahead in flames)
 - **Start / Instant Retry:** `Space` or `Enter`
 - **Pause / Resume:** `P` or `Esc`
 - **Quick Restart:** `R`

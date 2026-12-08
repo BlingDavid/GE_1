@@ -66,6 +66,11 @@ function bootstrap(): void {
   const btnMute = requireEl<HTMLButtonElement>('btn-mute');
   const btnPause = requireEl<HTMLButtonElement>('btn-pause');
 
+  const hudFireball = requireEl<HTMLElement>('hud-fireball');
+  const btnFireball = requireEl<HTMLButtonElement>('btn-fireball');
+  const fireballPips = requireEl<HTMLElement>('fireball-pips');
+  const fireballCount = requireEl<HTMLElement>('fireball-count');
+
   const perfPill = requireEl<HTMLElement>('perf-pill');
   const perfText = requireEl<HTMLElement>('perf-text');
 
@@ -106,11 +111,23 @@ function bootstrap(): void {
   let storedBestTime = loadBestTime();
   let runBeatRecord = false;
   let lastRenderedPhase: GamePhase | null = null;
+  let lastFireballCharges = -1;
   let lastAccent = '';
   let toastTimeout: number | null = null;
   let showPerf = true;
 
   const config = createDefaultGameConfig();
+
+  const renderFireballPips = (charges: number, maxCharges: number): void => {
+    fireballPips.innerHTML = '';
+    for (let i = 0; i < maxCharges; i++) {
+      const pip = document.createElement('span');
+      pip.className = `fireball-pip${i >= charges ? ' spent' : ''}`;
+      fireballPips.appendChild(pip);
+    }
+    fireballCount.textContent = `${charges}/${maxCharges}`;
+    btnFireball.disabled = charges <= 0;
+  };
 
   const showBanner = (kicker: string, title: string): void => {
     biomeToastKicker.textContent = kicker;
@@ -165,11 +182,17 @@ function bootstrap(): void {
     hudStageLabel.textContent = `Stage ${snapshot.stageIndex + 1}/${snapshot.biome.stages.length} · ${snapshot.stage.name}`;
     hudBiomeProgress.style.width = `${Math.round(snapshot.stageProgress * 100)}%`;
 
+    if (snapshot.fireballCharges !== lastFireballCharges) {
+      lastFireballCharges = snapshot.fireballCharges;
+      renderFireballPips(snapshot.fireballCharges, snapshot.maxFireballCharges);
+    }
+
     if (snapshot.phase !== lastRenderedPhase) {
       lastRenderedPhase = snapshot.phase;
       const inRun = snapshot.phase === 'playing' || snapshot.phase === 'paused';
 
       hud.classList.toggle('hidden', !inRun);
+      hudFireball.classList.toggle('hidden', !inRun);
       overlayTitle.classList.toggle('hidden', snapshot.phase !== 'title');
       overlayPause.classList.toggle('hidden', snapshot.phase !== 'paused');
       overlayGameOver.classList.toggle('hidden', snapshot.phase !== 'gameover');
@@ -325,6 +348,10 @@ function bootstrap(): void {
 
   btnPause.addEventListener('click', () => {
     engine.togglePause();
+  });
+
+  btnFireball.addEventListener('click', () => {
+    engine.castFireball();
   });
 
   const syncMuteLabel = (): void => {

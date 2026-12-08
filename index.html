@@ -50,6 +50,16 @@
         </div>
       </header>
 
+      <!-- Fireball Ability HUD (5 Charges — Space / Up / W or Click) -->
+      <div id="hud-fireball" class="fireball-hud hidden" aria-label="Fireball Ability Charges">
+        <button id="btn-fireball" class="fireball-btn" type="button" title="Cast Fireball (Space / ↑ / W)">
+          <span class="fireball-label">FIREBALL</span>
+          <span id="fireball-pips" class="fireball-pips" aria-hidden="true"></span>
+          <span id="fireball-count" class="fireball-count">5/5</span>
+          <kbd class="fireball-key">SPACE / ↑</kbd>
+        </button>
+      </div>
+
       <!-- Compact 144fps+ Frame Telemetry Pill (Toggle with F) -->
       <aside id="perf-pill" class="perf-pill" aria-label="Performance Telemetry">
         <span id="perf-text">144 FPS · 0.5ms</span>
@@ -96,7 +106,7 @@
 
         <div class="controls-strip" aria-label="Controls">
           <span><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd> Steer</span>
-          <span><kbd>Space</kbd> Start / Retry</span>
+          <span><kbd>Space</kbd> / <kbd>↑</kbd> / <kbd>W</kbd> Fireball (5)</span>
           <span><kbd>B</kbd> AI Bot</span>
           <span><kbd>P</kbd> Pause</span>
           <span><kbd>M</kbd> Mute</span>

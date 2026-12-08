@@ -69,7 +69,12 @@ export class GE1Engine {
           this.startRun();
         } else if (snap.phase === 'paused') {
           this.resume();
+        } else if (snap.phase === 'playing') {
+          this.castFireball();
         }
+      },
+      onCastFireball: () => {
+        this.castFireball();
       },
       onPause: () => {
         const snap = this.simulation.getReadonlySnapshot();
@@ -125,6 +130,15 @@ export class GE1Engine {
   public setBestTime(seconds: number): void {
     this.simulation.setBestTime(seconds);
     this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+  }
+
+  public castFireball(): boolean {
+    this.audio.unlock();
+    const cast = this.simulation.castFireball();
+    if (cast) {
+      this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+    }
+    return cast;
   }
 
   public togglePause(): void {

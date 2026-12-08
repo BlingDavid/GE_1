@@ -3,6 +3,7 @@ import type {
   BiomeDefinition,
   EngineConfig,
   EngineEvent,
+  FireballProjectile,
   GamePhase,
   InputState,
   MazeTier,
@@ -10,6 +11,7 @@ import type {
   RadialDivider,
   SimulationSnapshot,
   StageDefinition,
+  WallExplosion,
   WallSegment,
 } from '../core/types';
 import { SeededRandom } from '../core/prng';
@@ -28,6 +30,12 @@ export type EngineEventListener = (event: EngineEvent) => void;
 
 const DEFAULT_TRAIL_LENGTH = 10;
 const STAGE_CROSSFADE_SEC = 2.2;
+const DEFAULT_MAX_FIREBALL_CHARGES = 5;
+const FIREBALL_COOLDOWN_SEC = 0.16;
+const FIREBALL_SPEED = 560;
+const FIREBALL_RADIUS = 11;
+const FIREBALL_ANGULAR_HALF_WIDTH = 0.085;
+const WALL_EXPLOSION_DURATION_SEC = 0.52;
 
 function validateConfig(config: EngineConfig): void {
   if (!config.biomes || config.biomes.length === 0) {
@@ -95,6 +103,9 @@ export class GameSimulation {
   private nextEntityId = 1;
   private spawnFrontier = 0;
   private selectedSkin: AdventurerSkin = 'verdant_wizard';
+  private readonly maxFireballCharges: number;
+  private fireballCharges: number;
+  private fireballCooldownSec = 0;
 
   private player: PlayerState = {
     angle: Math.PI / 6,
@@ -108,6 +119,8 @@ export class GameSimulation {
 
   private walls: WallSegment[] = [];
   private dividers: RadialDivider[] = [];
+  private fireballs: FireballProjectile[] = [];
+  private explosions: WallExplosion[] = [];
 
   /** Reusable snapshot container to prevent per-frame object allocations at 144fps+ */
   private readonly reusableSnapshot: SimulationSnapshot;
@@ -115,6 +128,8 @@ export class GameSimulation {
   constructor(config: EngineConfig) {
     validateConfig(config);
     this.config = config;
+    this.maxFireballCharges = Math.max(0, Math.floor(config.maxFireballCharges ?? DEFAULT_MAX_FIREBALL_CHARGES));
+    this.fireballCharges = this.maxFireballCharges;
     this.seed = config.seed ?? 1337;
     this.rng = new SeededRandom(this.seed);
     this.mazeDirector = new MazeDirector({
@@ -133,6 +148,8 @@ export class GameSimulation {
       landscapeElapsedSec: 0,
       bestTimeSec: 0,
       wallsCleared: 0,
+      fireballCharges: this.fireballCharges,
+      maxFireballCharges: this.maxFireballCharges,
       mazeTier: 1,
       biomeIndex: 0,
       biome: initialBiome,
@@ -151,6 +168,8 @@ export class GameSimulation {
       player: this.player,
       walls: this.walls,
       dividers: this.dividers,
+      fireballs: this.fireballs,
+      explosions: this.explosions,
       endlessMode: true,
       seed: this.seed,
     };
@@ -234,6 +253,10 @@ export class GameSimulation {
 
     this.walls.length = 0;
     this.dividers.length = 0;
+    this.fireballs.length = 0;
+    this.explosions.length = 0;
+    this.fireballCharges = this.maxFireballCharges;
+    this.fireballCooldownSec = 0;
     this.nextEntityId = 1;
 
     const initialAngle = getSectorArc(0, biome.sectors).center;
@@ -256,6 +279,36 @@ export class GameSimulation {
 
     this.phase = 'playing';
     this.emit({ type: 'run_started', biomeId: biome.id, stageId: stage.id, seed: this.seed });
+  }
+
+  /**
+   * Fires a wizard fireball straight outward from the wizard's current angle,
+   * destroying the incoming wall ahead in flames so the wizard can pass through.
+   * Returns true if a charge was consumed and a fireball was cast.
+   */
+  public castFireball(): boolean {
+    if (this.phase !== 'playing' || !this.player.alive) {
+      return false;
+    }
+    if (this.fireballCharges <= 0 || this.fireballCooldownSec > 0) {
+      return false;
+    }
+
+    this.fireballCharges--;
+    this.fireballCooldownSec = FIREBALL_COOLDOWN_SEC;
+
+    this.fireballs.push({
+      id: this.nextEntityId++,
+      angle: this.player.angle,
+      distance: this.config.playerOrbitRadius + this.config.playerRadialHalfSize * 0.6,
+      speed: FIREBALL_SPEED,
+      radius: FIREBALL_RADIUS,
+      angularHalfWidth: FIREBALL_ANGULAR_HALF_WIDTH,
+      ageSec: 0,
+    });
+
+    this.emit({ type: 'fireball_cast', remainingCharges: this.fireballCharges });
+    return true;
   }
 
   public pause(): void {
@@ -282,6 +335,10 @@ export class GameSimulation {
     this.phase = 'title';
     this.walls.length = 0;
     this.dividers.length = 0;
+    this.fireballs.length = 0;
+    this.explosions.length = 0;
+    this.fireballCharges = this.maxFireballCharges;
+    this.fireballCooldownSec = 0;
     this.biomeIndex = this.startBiomeIndex;
     this.stageIndex = 0;
     const stage = this.getCurrentStage();
@@ -301,6 +358,7 @@ export class GameSimulation {
     this.screenShake = Math.max(0, this.screenShake - dt * 3.4);
     this.hitFlash = Math.max(0, this.hitFlash - dt * 2.8);
     this.beatPulse = Math.max(0, this.beatPulse - dt * 3.2);
+    this.fireballCooldownSec = Math.max(0, this.fireballCooldownSec - dt);
     if (this.stageBlend < 1) {
       this.stageBlend = Math.min(1, this.stageBlend + dt / STAGE_CROSSFADE_SEC);
     }
@@ -312,6 +370,8 @@ export class GameSimulation {
     }
 
     if (this.phase !== 'playing') {
+      // Keep fading out fiery explosions smoothly if hit happened mid-explosion
+      this.advanceExplosions(dt, 0);
       return;
     }
 
@@ -349,12 +409,16 @@ export class GameSimulation {
     // 3. Player orbital steering + forgiving side-slide along curved walls & radial dividers
     this.updatePlayerMovement(dt, input);
 
-    // 4. Advance curved walls & dividers inward, check leading-edge collision, compact arrays in-place
+    // 4. Advance wizard fireballs outward & blow up hit walls BEFORE lethal player collision
     const deltaR = this.wallSpeed * dt;
+    this.advanceFireballs(dt);
+    this.advanceExplosions(dt, deltaR * 0.55);
+
+    // 5. Advance curved walls & dividers inward, check leading-edge collision, compact arrays in-place
     this.spawnFrontier -= deltaR;
     this.advanceObstaclesAndCollide(deltaR);
 
-    // 5. Refill upcoming maze chunks up to circular horizon
+    // 6. Refill upcoming maze chunks up to circular horizon
     if (this.phase === 'playing') {
       this.fillSpawnQueue();
     }
@@ -622,6 +686,87 @@ export class GameSimulation {
     }
   }
 
+  private advanceFireballs(dt: number): void {
+    if (this.fireballs.length === 0) return;
+
+    const maxHorizon = this.config.spawnRadius * 1.06;
+    let fbWrite = 0;
+
+    for (let i = 0; i < this.fireballs.length; i++) {
+      const fb = this.fireballs[i]!;
+      fb.distance += fb.speed * dt;
+      fb.ageSec += dt;
+
+      // Find the closest active wall along this fireball's ray that overlaps radially & angularly
+      let hitWallIndex = -1;
+      let closestHitDist = Number.POSITIVE_INFINITY;
+
+      for (let wIdx = 0; wIdx < this.walls.length; wIdx++) {
+        const wall = this.walls[wIdx]!;
+        const wallInner = wall.distance;
+        const wallOuter = wall.distance + wall.thickness;
+
+        if (fb.distance + fb.radius >= wallInner && fb.distance - fb.radius <= wallOuter) {
+          if (angleOverlapsSector(fb.angle, fb.angularHalfWidth, wall.sector, wall.sectorCount)) {
+            if (wallInner < closestHitDist) {
+              closestHitDist = wallInner;
+              hitWallIndex = wIdx;
+            }
+          }
+        }
+      }
+
+      if (hitWallIndex >= 0) {
+        const destroyed = this.walls[hitWallIndex]!;
+        // Remove destroyed wall immediately in-place so wizard can pass straight through!
+        this.walls.splice(hitWallIndex, 1);
+        this.wallsCleared++;
+
+        this.explosions.push({
+          id: this.nextEntityId++,
+          sector: destroyed.sector,
+          sectorCount: destroyed.sectorCount,
+          innerDistance: destroyed.distance,
+          outerDistance: destroyed.distance + destroyed.thickness,
+          ageSec: 0,
+          durationSec: WALL_EXPLOSION_DURATION_SEC,
+        });
+
+        this.screenShake = Math.max(this.screenShake, 0.36);
+        this.emit({
+          type: 'wall_destroyed',
+          sector: destroyed.sector,
+          distance: destroyed.distance,
+          remainingCharges: this.fireballCharges,
+        });
+        // Consume fireball on impact
+        continue;
+      }
+
+      if (fb.distance < maxHorizon) {
+        this.fireballs[fbWrite++] = fb;
+      }
+    }
+
+    this.fireballs.length = fbWrite;
+  }
+
+  private advanceExplosions(dt: number, inwardDrift: number): void {
+    if (this.explosions.length === 0) return;
+
+    let write = 0;
+    for (let i = 0; i < this.explosions.length; i++) {
+      const exp = this.explosions[i]!;
+      exp.ageSec += dt;
+      exp.innerDistance = Math.max(this.config.coreRadius * 0.6, exp.innerDistance - inwardDrift);
+      exp.outerDistance = Math.max(exp.innerDistance + 4, exp.outerDistance - inwardDrift);
+      if (exp.ageSec < exp.durationSec) {
+        this.explosions[write++] = exp;
+      }
+    }
+    this.explosions.length = write;
+  }
+
   public getPlayerSector(): number {
     return angleToSector(this.player.angle, this.getCurrentBiome().sectors);
   }
@@ -644,6 +789,8 @@ export class GameSimulation {
   public clearObstaclesForTest(): void {
     this.walls.length = 0;
     this.dividers.length = 0;
+    this.fireballs.length = 0;
+    this.explosions.length = 0;
     this.spawnFrontier = Number.POSITIVE_INFINITY;
   }
 
@@ -671,6 +818,8 @@ export class GameSimulation {
     snap.landscapeElapsedSec = this.landscapeElapsedSec;
     snap.bestTimeSec = this.bestTimeSec;
     snap.wallsCleared = this.wallsCleared;
+    snap.fireballCharges = this.fireballCharges;
+    snap.maxFireballCharges = this.maxFireballCharges;
     snap.mazeTier = this.mazeTier;
     snap.biomeIndex = this.biomeIndex;
     snap.biome = biome;
@@ -704,6 +853,8 @@ export class GameSimulation {
       },
       walls: [...this.walls],
       dividers: [...this.dividers],
+      fireballs: [...this.fireballs],
+      explosions: [...this.explosions],
     };
   }
 }
