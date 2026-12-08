@@ -491,17 +491,17 @@ export class GameSimulation {
       const wallInner = wall.distance;
       const wallOuter = wall.distance + wall.thickness;
       if (wallInner <= playerMaxR && wallOuter >= playerMinR) {
-        const wasInside = angleOverlapsSector(prevAngle, padAngle * 0.85, wall.sector, wall.sectorCount);
-        const willBeInside = angleOverlapsSector(nextAngle, padAngle * 0.85, wall.sector, wall.sectorCount);
+        const wasInside = angleOverlapsSector(prevAngle, padAngle * 0.92, wall.sector, wall.sectorCount);
+        const willBeInside = angleOverlapsSector(nextAngle, padAngle * 0.92, wall.sector, wall.sectorCount);
 
         if (!wasInside && willBeInside) {
           const { start, end } = getSectorArc(wall.sector, wall.sectorCount);
           const distToStart = angularDistance(prevAngle, start);
           const distToEnd = angularDistance(prevAngle, end);
           if (distToStart <= distToEnd) {
-            nextAngle = normalizeAngle(start - padAngle * 0.9 - 0.002);
+            nextAngle = normalizeAngle(start - padAngle * 0.95 - 0.002);
           } else {
-            nextAngle = normalizeAngle(end + padAngle * 0.9 + 0.002);
+            nextAngle = normalizeAngle(end + padAngle * 0.95 + 0.002);
           }
         }
       }
@@ -522,7 +522,7 @@ export class GameSimulation {
   private advanceObstaclesAndCollide(deltaR: number): void {
     const playerMinR = this.config.playerOrbitRadius - this.config.playerRadialHalfSize;
     const playerMaxR = this.config.playerOrbitRadius + this.config.playerRadialHalfSize;
-    const hitAngleHalf = this.config.playerAngularHalfSize * 0.82;
+    const hitAngleHalf = this.config.playerAngularHalfSize * 0.92;
     const pruneThreshold = this.config.coreRadius * 0.4;
 
     let hit = false;

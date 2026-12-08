@@ -274,4 +274,32 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(snap.biome.sectors).toBe(8);
     expect(snap.wallSpeed).toBeGreaterThan(280);
   });
+
+  it('maintains spacious clearance around the wizard and eliminates immediately on leading-edge contact', () => {
+    const config = createDefaultGameConfig(42);
+    // Generous open space between the central fountain rim and the wizard's inner hitbox edge
+    expect(config.playerOrbitRadius - config.playerRadialHalfSize - config.coreRadius).toBeGreaterThanOrEqual(24);
+
+    const sim = new GameSimulation(config);
+    sim.startRun(42);
+    sim.clearObstaclesForTest();
+
+    // Place a wall 1 world unit outside the wizard's leading radial hitbox edge: must be alive before contact
+    sim.injectWallForTest({
+      sector: 0,
+      sectorCount: 6,
+      distance: config.playerOrbitRadius + config.playerRadialHalfSize + 1.0,
+      thickness: config.wallThickness,
+      stageId: 'ek_village',
+    });
+
+    // Step 1 tick (wall moves ~0.74u inward, still 0.26u clear) -> alive
+    sim.step(1 / 240, IDLE);
+    expect(sim.getSnapshot().phase).toBe('playing');
+
+    // Step 1 more tick (wall crosses playerOrbitRadius + playerRadialHalfSize) -> instant elimination!
+    sim.step(1 / 240, IDLE);
+    expect(sim.getSnapshot().phase).toBe('gameover');
+    expect(sim.getSnapshot().player.alive).toBe(false);
+  });
 });

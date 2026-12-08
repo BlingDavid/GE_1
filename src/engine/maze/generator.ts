@@ -42,12 +42,12 @@ export function computeSafeRingSpacing(
   playerAngularSpeed: number,
   wallThickness: number,
   maxSectorJump = 1,
-  safetyFactor = 1.48,
+  safetyFactor = 1.54,
 ): number {
-  const anglePerJump = (maxSectorJump + 0.4) * (TWO_PI / sectorCount);
+  const anglePerJump = (maxSectorJump + 0.42) * (TWO_PI / sectorCount);
   const minTravelTime = (anglePerJump / playerAngularSpeed) * safetyFactor;
   const dynamicSpacing = minTravelTime * wallSpeed;
-  return Math.max(wallThickness * 3.5, dynamicSpacing);
+  return Math.max(wallThickness * 4.15, dynamicSpacing);
 }
 
 /**

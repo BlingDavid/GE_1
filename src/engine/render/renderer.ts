@@ -445,18 +445,18 @@ export class CanvasRenderer {
     if (outerR <= innerR || innerR > this.config.spawnRadius * 1.03) return;
 
     const { start, end } = getSectorArc(wall.sector, wall.sectorCount);
-    const a0 = start - 0.008;
-    const a1 = end + 0.008;
+    const a0 = start;
+    const a1 = end;
 
-    // 1. Continuous grounded shadow & stone/hedge plinth unifying the curved wall's exact hitbox
+    // 1. Grounded outer shadow behind the wall (never protrudes inward past the collision edge innerR!)
     ctx.beginPath();
-    ctx.arc(0, 0, outerR + 7, a0, a1);
-    ctx.arc(0, 0, innerR - 2, a1, a0, true);
+    ctx.arc(0, 0, outerR + 6, a0, a1);
+    ctx.arc(0, 0, innerR, a1, a0, true);
     ctx.closePath();
     ctx.fillStyle = pal.wallShadow;
     ctx.fill();
 
-    // 2. Curved circular rampart / hedgerow base
+    // 2. Curved circular rampart / hedgerow base matching exact collision bounds [innerR, outerR]
     ctx.beginPath();
     ctx.arc(0, 0, outerR, a0, a1);
     ctx.arc(0, 0, innerR, a1, a0, true);
@@ -464,8 +464,8 @@ export class CanvasRenderer {
     ctx.fillStyle = pal.wallFace;
     ctx.fill();
 
-    // 3. Crisp sunlit leading-edge curved highlight for instant high-speed readability
-    const bevelR = Math.min(outerR, innerR + Math.max(5.5, wall.thickness * 0.28));
+    // 3. Crisp sunlit leading-edge curved highlight right at innerR for instant WYSIWYG hitbox clarity
+    const bevelR = Math.min(outerR, innerR + Math.max(5, wall.thickness * 0.24));
     ctx.beginPath();
     ctx.arc(0, 0, bevelR, a0, a1);
     ctx.arc(0, 0, innerR, a1, a0, true);
@@ -473,32 +473,36 @@ export class CanvasRenderer {
     ctx.fillStyle = pal.wallHighlight;
     ctx.fill();
 
-    // Bold dark leading outline
+    // Bold dark leading outline strictly on innerR
     ctx.beginPath();
     ctx.arc(0, 0, innerR, a0, a1);
     ctx.strokeStyle = pal.wallShadow;
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 2.6;
     ctx.stroke();
 
-    // 4. Stamp dense overlapping 16-bit medieval structures/trees along the curved circular arc
+    // 4. Stamp 32-bit medieval structures/trees flush on innerR, rising radially OUTWARD into [innerR, outerR]!
+    //    Local +Y points radially inward, local -Y points radially outward, so drawing y = -propSize..0
+    //    places the sprite base cleanly on innerR with ZERO overhang into the player's safe space.
     const stageSprites =
       this.stageAtlas.getByStageId(wall.stageId) ?? this.stageAtlas.getStageSprites(fallbackStage);
     const propSprites = stageSprites.wallProps;
     if (propSprites.length === 0) return;
 
-    const midR = innerR + wall.thickness * 0.54;
     const arcSpan = end - start;
-    const arcLength = midR * arcSpan;
+    const midR = innerR + wall.thickness * 0.5;
+    const propSize = Math.max(20, Math.min(35, wall.thickness * 1.12 + midR * 0.028));
 
-    // Slightly larger, overlapping medieval props look lush and keep draw calls lean for 144fps+!
-    const propSize = Math.max(22, Math.min(52, wall.thickness * 1.48 + midR * 0.082));
-    const slotCount = Math.max(2, Math.min(6, Math.round(arcLength / (propSize * 0.82))));
+    // Keep outermost props inset inside [start, end] so foliage/roof eaves do not spill into open gaps
+    const edgeInsetRad = Math.min(arcSpan * 0.22, (propSize * 0.44) / Math.max(40, innerR));
+    const usableSpan = Math.max(0.01, arcSpan - edgeInsetRad * 2);
+    const usableArcLen = midR * usableSpan;
+    const slotCount = Math.max(2, Math.min(6, Math.round(usableArcLen / (propSize * 0.84)) + 1));
 
     for (let i = 0; i < slotCount; i++) {
-      const t = (i + 0.5) / slotCount;
-      const slotAngle = start + t * arcSpan;
-      const px = Math.cos(slotAngle) * midR;
-      const py = Math.sin(slotAngle) * midR;
+      const t = slotCount === 1 ? 0.5 : i / (slotCount - 1);
+      const slotAngle = start + edgeInsetRad + t * usableSpan;
+      const px = Math.cos(slotAngle) * innerR;
+      const py = Math.sin(slotAngle) * innerR;
 
       const hash = Math.abs((wall.id * 31 + i * 17 + wall.sector * 7) % propSprites.length);
       const sprite = propSprites[hash]!;
@@ -506,7 +510,8 @@ export class CanvasRenderer {
       ctx.save();
       ctx.translate(px, py);
       ctx.rotate(slotAngle + Math.PI * 0.5);
-      ctx.drawImage(sprite, -propSize * 0.5, -propSize * 0.56, propSize, propSize);
+      // Base of tree/cottage/tower sits flush on innerR (y=0); canopy/roof rises radially outward (y=-propSize)
+      ctx.drawImage(sprite, -propSize * 0.5, -propSize * 0.96, propSize, propSize);
       ctx.restore();
     }
   }
@@ -641,26 +646,27 @@ export class CanvasRenderer {
       : (`run${frameIndex}` as AdventurerFrameKey);
 
     const spriteCanvas = this.spriteBank.getFrame(frameKey, player.skin);
-    const spriteSize = 42;
+    // 30 world units matches playerRadialHalfSize (10) & playerAngularHalfSize (0.112 rad ≈ ±8.3u) cleanly
+    const spriteSize = 30;
 
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(player.angle + Math.PI * 0.5);
 
-    // Subtle crisp arcane aura + dark ground shadow for instant wizard tracking
+    // Compact grounded shadow + crisp subtle glow under the wizard's boots (matches real footprint)
     ctx.beginPath();
-    ctx.arc(0, 0, 20, 0, TWO_PI);
-    ctx.fillStyle = 'rgba(255, 250, 224, 0.2)';
+    ctx.arc(0, 1, 11.5, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(255, 250, 224, 0.16)';
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(12, 10, 18, 0.56)';
-    ctx.fillRect(-11, spriteSize * 0.3, 22, 5);
+    ctx.fillStyle = 'rgba(12, 10, 18, 0.58)';
+    ctx.fillRect(-8, spriteSize * 0.34, 16, 4);
 
     if (player.facing < 0) {
       ctx.scale(-1, 1);
     }
 
-    ctx.drawImage(spriteCanvas, -spriteSize * 0.5, -spriteSize * 0.56, spriteSize, spriteSize);
+    ctx.drawImage(spriteCanvas, -spriteSize * 0.5, -spriteSize * 0.5, spriteSize, spriteSize);
     ctx.restore();
   }
 
