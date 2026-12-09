@@ -148,11 +148,11 @@ function bootstrap(): void {
     if (event.type === 'run_started') {
       runBeatRecord = false;
     } else if (event.type === 'stage_changed') {
-      showBanner(`STAGE ${event.stageIndex + 1} / 5`, event.stageName);
+      showBanner(`STAGE ${event.stageIndex + 1} / 5 · +1 FIREBALL`, event.stageName);
     } else if (event.type === 'biome_changed') {
       const next = LANDSCAPE_BIOMES.find((b) => b.id === event.toBiomeId);
       if (next) {
-        showBanner(`NEW REALM · ${next.difficultyLabel.toUpperCase()}`, next.name);
+        showBanner(`NEW REALM · ${next.difficultyLabel.toUpperCase()} · +2 FIREBALLS`, next.name);
       }
     } else if (event.type === 'player_hit') {
       if (event.elapsedSec > storedBestTime) {

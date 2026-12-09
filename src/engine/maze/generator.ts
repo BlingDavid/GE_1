@@ -42,21 +42,21 @@ export function computeSafeRingSpacing(
   playerAngularSpeed: number,
   wallThickness: number,
   maxSectorJump = 1,
-  safetyFactor = 1.54,
+  safetyFactor = 1.64,
 ): number {
-  const anglePerJump = (maxSectorJump + 0.42) * (TWO_PI / sectorCount);
+  const anglePerJump = (maxSectorJump + 0.44) * (TWO_PI / sectorCount);
   const minTravelTime = (anglePerJump / playerAngularSpeed) * safetyFactor;
   const dynamicSpacing = minTravelTime * wallSpeed;
-  return Math.max(wallThickness * 4.15, dynamicSpacing);
+  return Math.max(wallThickness * 4.55, dynamicSpacing);
 }
 
 /**
  * Determines base maze complexity tier from elapsed survival time (seconds).
  */
 export function computeMazeTier(elapsedSec: number): MazeTier {
-  if (elapsedSec < 11) return 1;
-  if (elapsedSec < 25) return 2;
-  if (elapsedSec < 42) return 3;
+  if (elapsedSec < 18) return 1;
+  if (elapsedSec < 34) return 2;
+  if (elapsedSec < 50) return 3;
   return 4;
 }
 

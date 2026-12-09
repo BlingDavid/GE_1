@@ -449,7 +449,8 @@ export class GameSimulation {
         this.stageBlend = 0;
 
         const nextBiome = this.getCurrentBiome();
-        this.spawnFrontier = Math.max(this.spawnFrontier, this.config.spawnRadius + 95);
+        this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 2);
+        this.spawnFrontier = Math.max(this.spawnFrontier, this.config.spawnRadius + 105);
         this.emit({
           type: 'biome_changed',
           fromBiomeId: prevBiome.id,
@@ -475,6 +476,9 @@ export class GameSimulation {
       this.previousStage = fromStage;
       this.stageBlend = 0;
 
+      // Progression reward: advancing to a new medieval stage restores +1 Fireball charge (up to max)
+      this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
+
       this.emit({
         type: 'stage_changed',
         biomeId: biome.id,
@@ -497,11 +501,11 @@ export class GameSimulation {
   private syncBiomeDynamics(): void {
     const biome = this.getCurrentBiome();
     const stage = this.getCurrentStage();
-    const timeRamp = 1 + Math.min(this.config.maxSpeedMultiplier - 1, this.elapsedSec * 0.011);
+    const timeRamp = 1 + Math.min(this.config.maxSpeedMultiplier - 1, this.elapsedSec * 0.0075);
     const desiredWallSpeed = biome.baseWallSpeed * stage.speedMultiplier * timeRamp;
     this.wallSpeed = Math.min(biome.maxWallSpeed, desiredWallSpeed);
 
-    const rotRamp = 1 + Math.min(0.65, this.elapsedSec * 0.008);
+    const rotRamp = 1 + Math.min(0.45, this.elapsedSec * 0.0055);
     this.rotationSpeed = biome.baseRotationSpeed * stage.rotationMultiplier * rotRamp;
   }
 

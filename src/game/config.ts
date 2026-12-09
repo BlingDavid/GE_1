@@ -6,10 +6,10 @@ export function createDefaultGameConfig(seed?: number): EngineConfig {
     // Compact central sanctuary medallion + spacious orbit track gives breathing room around the wizard
     coreRadius: 38,
     playerOrbitRadius: 74,
-    // True-to-sprite 32x32 wizard hitbox (matches visible hat/cloak silhouette cleanly)
-    playerRadialHalfSize: 10,
-    playerAngularHalfSize: 0.112,
-    playerAngularSpeed: 6.8,
+    // Crisp true-to-sprite hitbox with fair arcade edge grace and responsive 7.2 rad/s steering
+    playerRadialHalfSize: 8.5,
+    playerAngularHalfSize: 0.095,
+    playerAngularSpeed: 7.2,
     spawnRadius: 440,
     wallThickness: 26,
     // 240Hz fixed simulation step aligns smoothly with 60Hz, 120Hz, 144Hz, and 240Hz displays

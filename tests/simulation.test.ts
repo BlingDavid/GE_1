@@ -389,4 +389,49 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(sim.getSnapshot().phase).toBe('playing');
     expect(sim.getSnapshot().walls.length).toBe(0);
   });
+
+  it('recharges +1 fireball on stage advance and +2 on realm advance without exceeding max charges', () => {
+    const config = createDefaultGameConfig(101);
+    const sim = new GameSimulation(config);
+    sim.setStartBiome(0, true);
+    sim.startRun(101);
+    sim.clearObstaclesForTest();
+
+    // Spend 3 fireball charges (5 -> 2)
+    for (let c = 0; c < 3; c++) {
+      expect(sim.castFireball()).toBe(true);
+      for (let t = 0; t < 48; t++) sim.step(1 / 240, IDLE);
+    }
+    expect(sim.getSnapshot().fireballCharges).toBe(2);
+
+    // Advance past Stage 2 threshold (10s) -> +1 Fireball (2 -> 3)
+    while (sim.getSnapshot().elapsedSec < 10.5) {
+      sim.step(1 / 240, IDLE);
+    }
+    expect(sim.getSnapshot().stageIndex).toBe(1);
+    expect(sim.getSnapshot().fireballCharges).toBe(3);
+
+    // Spend all 3 remaining charges (3 -> 0) before advancing into Harvest Realm (62s)
+    while (sim.getSnapshot().elapsedSec < 60.0) {
+      sim.step(1 / 240, IDLE);
+    }
+    while (sim.getSnapshot().fireballCharges > 0) {
+      expect(sim.castFireball()).toBe(true);
+      for (let t = 0; t < 48; t++) sim.step(1 / 240, IDLE);
+    }
+    expect(sim.getSnapshot().fireballCharges).toBe(0);
+
+    // Cross into Harvest Realm (62s) -> +2 Fireballs (0 -> 2)
+    while (sim.getSnapshot().elapsedSec < 62.5) {
+      sim.step(1 / 240, IDLE);
+    }
+    expect(sim.getSnapshot().biome.id).toBe('harvest_realm');
+    expect(sim.getSnapshot().fireballCharges).toBe(2);
+
+    // Verify cap at maxFireballCharges (5) across later stage transitions
+    while (sim.getSnapshot().elapsedSec < 120.0) {
+      sim.step(1 / 240, IDLE);
+    }
+    expect(sim.getSnapshot().fireballCharges).toBe(5);
+  });
 });

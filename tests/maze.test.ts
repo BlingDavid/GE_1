@@ -33,9 +33,9 @@ describe('SeededRandom & MazeDirector', () => {
 
   it('escalates maze tier monotonically with survival time', () => {
     expect(computeMazeTier(0)).toBe(1);
-    expect(computeMazeTier(10.5)).toBe(1);
-    expect(computeMazeTier(15)).toBe(2);
-    expect(computeMazeTier(35)).toBe(3);
+    expect(computeMazeTier(17.5)).toBe(1);
+    expect(computeMazeTier(20)).toBe(2);
+    expect(computeMazeTier(36)).toBe(3);
     expect(computeMazeTier(55)).toBe(4);
   });
 
