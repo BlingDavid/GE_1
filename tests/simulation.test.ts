@@ -434,4 +434,75 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     }
     expect(sim.getSnapshot().fireballCharges).toBe(5);
   });
+
+  it('runs Monster Siege with 360-degree creatures (no walls) and lets fireballs slay charging monsters', () => {
+    const config = createDefaultGameConfig(707);
+    const siegeIndex = config.biomes.findIndex((b) => b.id === 'monster_siege');
+    expect(siegeIndex).toBe(4);
+
+    const sim = new GameSimulation(config);
+    const events: EngineEvent[] = [];
+    sim.onEvent((e) => events.push(e));
+    sim.setStartBiome(siegeIndex, false);
+    sim.startRun(707);
+
+    const startSnap = sim.getSnapshot();
+    expect(startSnap.biome.mode).toBe('creatures');
+    expect(startSnap.walls.length).toBe(0);
+    expect(startSnap.dividers.length).toBe(0);
+    expect(startSnap.creatures.length).toBeGreaterThan(0);
+
+    // Clear and test fireball slaying a charging Crimson Dragon directly ahead
+    sim.clearObstaclesForTest();
+    sim.injectCreatureForTest({
+      kind: 'dragon',
+      angle: sim.getSnapshot().player.angle,
+      distance: config.playerOrbitRadius + 85,
+      speedMul: 1.0,
+      angularDrift: 0,
+      weaveAmp: 0,
+      weaveFreq: 0,
+      weavePhase: 0,
+      radialHalfSize: 15.5,
+      angularHalfWidth: 0.22,
+      renderSize: 48,
+      stageId: 'ms_dragons',
+      animTime: 0,
+    });
+
+    expect(sim.castFireball()).toBe(true);
+    for (let i = 0; i < 120; i++) {
+      sim.step(1 / 240, IDLE);
+    }
+
+    const afterBlast = sim.getSnapshot();
+    expect(afterBlast.phase).toBe('playing');
+    expect(afterBlast.creatures.length).toBe(0);
+    expect(afterBlast.wallsCleared).toBe(1);
+    expect(events.some((e) => e.type === 'creature_slain' && e.kind === 'dragon')).toBe(true);
+
+    // Inject a Goblin directly ahead without casting fireball -> eliminates player on contact
+    sim.injectCreatureForTest({
+      kind: 'goblin',
+      angle: sim.getSnapshot().player.angle,
+      distance: config.playerOrbitRadius + 24,
+      speedMul: 1.0,
+      angularDrift: 0,
+      weaveAmp: 0,
+      weaveFreq: 0,
+      weavePhase: 0,
+      radialHalfSize: 9.5,
+      angularHalfWidth: 0.125,
+      renderSize: 28,
+      stageId: 'ms_goblins',
+      animTime: 0,
+    });
+
+    for (let i = 0; i < 80; i++) {
+      sim.step(1 / 240, IDLE);
+      if (sim.getSnapshot().phase === 'gameover') break;
+    }
+    expect(sim.getSnapshot().phase).toBe('gameover');
+    expect(sim.getSnapshot().player.alive).toBe(false);
+  });
 });

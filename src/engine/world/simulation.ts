@@ -1,6 +1,7 @@
 import type {
   AdventurerSkin,
   BiomeDefinition,
+  CreatureEntity,
   EngineConfig,
   EngineEvent,
   FireballProjectile,
@@ -24,6 +25,7 @@ import {
   normalizeAngle,
   shortestAngleDelta,
 } from '../math/polar';
+import { CreatureWaveDirector } from '../maze/creatures';
 import { MazeDirector, resolveEffectiveMazeTier } from '../maze/generator';
 
 export type EngineEventListener = (event: EngineEvent) => void;
@@ -71,6 +73,7 @@ export class GameSimulation {
   private readonly config: EngineConfig;
   private readonly listeners = new Set<EngineEventListener>();
   private readonly mazeDirector: MazeDirector;
+  private readonly creatureDirector: CreatureWaveDirector;
   private rng: SeededRandom;
 
   private phase: GamePhase = 'title';
@@ -119,6 +122,7 @@ export class GameSimulation {
 
   private walls: WallSegment[] = [];
   private dividers: RadialDivider[] = [];
+  private creatures: CreatureEntity[] = [];
   private fireballs: FireballProjectile[] = [];
   private explosions: WallExplosion[] = [];
 
@@ -136,6 +140,11 @@ export class GameSimulation {
       playerAngularSpeed: config.playerAngularSpeed,
       wallThickness: config.wallThickness,
       seed: this.seed,
+    });
+    this.creatureDirector = new CreatureWaveDirector({
+      playerOrbitRadius: config.playerOrbitRadius,
+      playerAngularSpeed: config.playerAngularSpeed,
+      seed: this.seed ^ 0x2c9e1f,
     });
 
     const initialBiome = this.config.biomes[0]!;
@@ -168,6 +177,7 @@ export class GameSimulation {
       player: this.player,
       walls: this.walls,
       dividers: this.dividers,
+      creatures: this.creatures,
       fireballs: this.fireballs,
       explosions: this.explosions,
       endlessMode: true,
@@ -253,6 +263,7 @@ export class GameSimulation {
 
     this.walls.length = 0;
     this.dividers.length = 0;
+    this.creatures.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
     this.fireballCharges = this.maxFireballCharges;
@@ -271,6 +282,7 @@ export class GameSimulation {
     }
 
     this.mazeDirector.reset(this.seed ^ 0x51f15e, 0);
+    this.creatureDirector.reset(this.seed ^ 0x2c9e1f, initialAngle);
     this.syncBiomeDynamics();
 
     // Give the player a crisp visual runway from the circular horizon
@@ -283,7 +295,7 @@ export class GameSimulation {
 
   /**
    * Fires a wizard fireball straight outward from the wizard's current angle,
-   * destroying the incoming wall ahead in flames so the wizard can pass through.
+   * destroying the incoming wall or creature ahead in flames so the wizard can pass through.
    * Returns true if a charge was consumed and a fireball was cast.
    */
   public castFireball(): boolean {
@@ -336,6 +348,7 @@ export class GameSimulation {
     this.phase = 'title';
     this.walls.length = 0;
     this.dividers.length = 0;
+    this.creatures.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
     this.fireballCharges = this.maxFireballCharges;
@@ -410,16 +423,16 @@ export class GameSimulation {
     // 3. Player orbital steering + forgiving side-slide along curved walls & radial dividers
     this.updatePlayerMovement(dt, input);
 
-    // 4. Advance wizard fireballs outward & blow up hit walls BEFORE lethal player collision
+    // 4. Advance wizard fireballs outward & blow up hit walls/creatures BEFORE lethal player collision
     const deltaR = this.wallSpeed * dt;
     this.advanceFireballs(dt);
     this.advanceExplosions(dt, deltaR * 0.55);
 
-    // 5. Advance curved walls & dividers inward, check leading-edge collision, compact arrays in-place
+    // 5. Advance curved walls, dividers & creatures inward, check collision, compact arrays in-place
     this.spawnFrontier -= deltaR;
-    this.advanceObstaclesAndCollide(deltaR);
+    this.advanceObstaclesAndCollide(dt, deltaR);
 
-    // 6. Refill upcoming maze chunks up to circular horizon
+    // 6. Refill upcoming maze chunks or creature waves up to circular horizon
     if (this.phase === 'playing') {
       this.fillSpawnQueue();
     }
@@ -588,7 +601,7 @@ export class GameSimulation {
     trail[0] = angle;
   }
 
-  private advanceObstaclesAndCollide(deltaR: number): void {
+  private advanceObstaclesAndCollide(dt: number, deltaR: number): void {
     const playerMinR = this.config.playerOrbitRadius - this.config.playerRadialHalfSize;
     const playerMaxR = this.config.playerOrbitRadius + this.config.playerRadialHalfSize;
     const hitAngleHalf = this.config.playerAngularHalfSize * 0.92;
@@ -634,6 +647,40 @@ export class GameSimulation {
     }
     this.dividers.length = divWrite;
 
+    // Advance and compact 360° charging creatures in-place (zero allocation!)
+    let creatureWrite = 0;
+    for (let i = 0; i < this.creatures.length; i++) {
+      const c = this.creatures[i]!;
+      c.distance -= deltaR * c.speedMul;
+      c.animTime += dt;
+
+      const weaveVel =
+        c.weaveAmp > 0 && c.weaveFreq > 0
+          ? Math.cos(c.animTime * c.weaveFreq + c.weavePhase) * c.weaveAmp * c.weaveFreq
+          : 0;
+      if (c.angularDrift !== 0 || weaveVel !== 0) {
+        c.angle = normalizeAngle(c.angle + (c.angularDrift + weaveVel) * dt);
+      }
+
+      const cInner = c.distance - c.radialHalfSize;
+      const cOuter = c.distance + c.radialHalfSize;
+      if (cInner <= playerMaxR && cOuter >= playerMinR) {
+        if (angularDistance(this.player.angle, c.angle) <= c.angularHalfWidth + hitAngleHalf) {
+          hit = true;
+        }
+      }
+
+      if (!c.passed && cOuter < playerMinR) {
+        c.passed = true;
+        newlyCleared++;
+      }
+
+      if (cOuter > pruneThreshold) {
+        this.creatures[creatureWrite++] = c;
+      }
+    }
+    this.creatures.length = creatureWrite;
+
     if (newlyCleared > 0) {
       this.wallsCleared += newlyCleared;
       this.emit({ type: 'wall_passed', count: this.wallsCleared });
@@ -661,32 +708,47 @@ export class GameSimulation {
 
     while (this.spawnFrontier < horizon && safetyGuard < 12) {
       const startDist = Math.max(this.config.spawnRadius, this.spawnFrontier);
-      const chunk = this.mazeDirector.generateNextChunk(
-        biome,
-        stage,
-        this.elapsedSec,
-        this.wallSpeed,
-        startDist,
-      );
 
-      for (let i = 0; i < chunk.walls.length; i++) {
-        const w = chunk.walls[i]!;
-        this.walls.push({
-          ...w,
-          id: this.nextEntityId++,
-          passed: false,
-        });
+      if (biome.mode === 'creatures') {
+        const wave = this.creatureDirector.generateNextWave(stage, this.wallSpeed, startDist);
+        for (let i = 0; i < wave.creatures.length; i++) {
+          const c = wave.creatures[i]!;
+          this.creatures.push({
+            ...c,
+            id: this.nextEntityId++,
+            passed: false,
+          });
+        }
+        this.spawnFrontier = startDist + wave.totalDepth;
+      } else {
+        const chunk = this.mazeDirector.generateNextChunk(
+          biome,
+          stage,
+          this.elapsedSec,
+          this.wallSpeed,
+          startDist,
+        );
+
+        for (let i = 0; i < chunk.walls.length; i++) {
+          const w = chunk.walls[i]!;
+          this.walls.push({
+            ...w,
+            id: this.nextEntityId++,
+            passed: false,
+          });
+        }
+
+        for (let i = 0; i < chunk.dividers.length; i++) {
+          const d = chunk.dividers[i]!;
+          this.dividers.push({
+            ...d,
+            id: this.nextEntityId++,
+          });
+        }
+
+        this.spawnFrontier = startDist + chunk.totalDepth;
       }
 
-      for (let i = 0; i < chunk.dividers.length; i++) {
-        const d = chunk.dividers[i]!;
-        this.dividers.push({
-          ...d,
-          id: this.nextEntityId++,
-        });
-      }
-
-      this.spawnFrontier = startDist + chunk.totalDepth;
       safetyGuard++;
     }
   }
@@ -702,9 +764,9 @@ export class GameSimulation {
       fb.distance += fb.speed * dt;
       fb.ageSec += dt;
 
-      // Find the closest active wall along this fireball's ray that overlaps radially & angularly
+      // 1. Check direct impact against active curved walls
       let hitWallIndex = -1;
-      let closestHitDist = Number.POSITIVE_INFINITY;
+      let closestWallDist = Number.POSITIVE_INFINITY;
 
       for (let wIdx = 0; wIdx < this.walls.length; wIdx++) {
         const wall = this.walls[wIdx]!;
@@ -713,17 +775,76 @@ export class GameSimulation {
 
         if (fb.distance + fb.radius >= wallInner && fb.distance - fb.radius <= wallOuter) {
           if (angleOverlapsSector(fb.angle, fb.angularHalfWidth, wall.sector, wall.sectorCount)) {
-            if (wallInner < closestHitDist) {
-              closestHitDist = wallInner;
+            if (wallInner < closestWallDist) {
+              closestWallDist = wallInner;
               hitWallIndex = wIdx;
             }
           }
         }
       }
 
+      // 2. Check impact against active 360° siege creatures
+      let hitCreatureIndex = -1;
+      let closestCreatureDist = Number.POSITIVE_INFINITY;
+
+      for (let cIdx = 0; cIdx < this.creatures.length; cIdx++) {
+        const c = this.creatures[cIdx]!;
+        if (
+          fb.distance + fb.radius >= c.distance - c.radialHalfSize &&
+          fb.distance - fb.radius <= c.distance + c.radialHalfSize
+        ) {
+          if (angularDistance(fb.angle, c.angle) <= c.angularHalfWidth + fb.angularHalfWidth + 0.08) {
+            if (c.distance < closestCreatureDist) {
+              closestCreatureDist = c.distance;
+              hitCreatureIndex = cIdx;
+            }
+          }
+        }
+      }
+
+      if (hitCreatureIndex >= 0 && closestCreatureDist <= closestWallDist) {
+        const primary = this.creatures[hitCreatureIndex]!;
+        const blastAngle = primary.angle;
+        const blastDist = primary.distance;
+
+        // Destroy hit creature + any huddled pack mates inside tight fireball splash radius
+        let writeC = 0;
+        for (let cIdx = 0; cIdx < this.creatures.length; cIdx++) {
+          const c = this.creatures[cIdx]!;
+          const isSplashHit =
+            cIdx === hitCreatureIndex ||
+            (Math.abs(c.distance - blastDist) <= 34 && angularDistance(c.angle, blastAngle) <= 0.3);
+          if (isSplashHit) {
+            this.wallsCleared++;
+            this.explosions.push({
+              id: this.nextEntityId++,
+              sector: 0,
+              sectorCount: 8,
+              innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize * 1.15),
+              outerDistance: c.distance + c.radialHalfSize * 1.15,
+              centerAngle: c.angle,
+              element: fb.element,
+              ageSec: 0,
+              durationSec: WALL_EXPLOSION_DURATION_SEC,
+            });
+          } else {
+            this.creatures[writeC++] = c;
+          }
+        }
+        this.creatures.length = writeC;
+
+        this.screenShake = Math.max(this.screenShake, 0.36);
+        this.emit({
+          type: 'creature_slain',
+          kind: primary.kind,
+          distance: blastDist,
+          remainingCharges: this.fireballCharges,
+        });
+        continue;
+      }
+
       if (hitWallIndex >= 0) {
         const destroyed = this.walls[hitWallIndex]!;
-        // Remove destroyed wall immediately in-place so wizard can pass straight through!
         this.walls.splice(hitWallIndex, 1);
         this.wallsCleared++;
 
@@ -745,7 +866,6 @@ export class GameSimulation {
           distance: destroyed.distance,
           remainingCharges: this.fireballCharges,
         });
-        // Consume fireball on impact
         continue;
       }
 
@@ -792,9 +912,18 @@ export class GameSimulation {
     });
   }
 
+  public injectCreatureForTest(creature: Omit<CreatureEntity, 'id' | 'passed'>): void {
+    this.creatures.push({
+      ...creature,
+      id: this.nextEntityId++,
+      passed: false,
+    });
+  }
+
   public clearObstaclesForTest(): void {
     this.walls.length = 0;
     this.dividers.length = 0;
+    this.creatures.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
     this.spawnFrontier = Number.POSITIVE_INFINITY;
@@ -859,6 +988,7 @@ export class GameSimulation {
       },
       walls: [...this.walls],
       dividers: [...this.dividers],
+      creatures: [...this.creatures],
       fireballs: [...this.fireballs],
       explosions: [...this.explosions],
     };

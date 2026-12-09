@@ -7,6 +7,7 @@ import type {
   PerformanceMetrics,
   SimulationSnapshot,
 } from './engine/core/types';
+import { CreatureSpriteBank } from './engine/render/creatures';
 import { StageSpriteAtlas } from './engine/render/pixelCompiler';
 import { AdventurerSpriteBank } from './engine/render/sprite';
 import { LANDSCAPE_BIOMES } from './game/biomes';
@@ -102,6 +103,7 @@ function bootstrap(): void {
   const touchHint = requireEl<HTMLElement>('touch-hint');
 
   const previewSprites = new AdventurerSpriteBank();
+  const previewCreatures = new CreatureSpriteBank();
   const previewAtlas = new StageSpriteAtlas();
   previewAtlas.precompileBiomes(LANDSCAPE_BIOMES);
 
@@ -148,7 +150,8 @@ function bootstrap(): void {
     if (event.type === 'run_started') {
       runBeatRecord = false;
     } else if (event.type === 'stage_changed') {
-      showBanner(`STAGE ${event.stageIndex + 1} / 5 · +1 FIREBALL`, event.stageName);
+      const isSiege = event.biomeId === 'monster_siege';
+      showBanner(`${isSiege ? 'WAVE' : 'STAGE'} ${event.stageIndex + 1} / 5 · +1 FIREBALL`, event.stageName);
     } else if (event.type === 'biome_changed') {
       const next = LANDSCAPE_BIOMES.find((b) => b.id === event.toBiomeId);
       if (next) {
@@ -177,8 +180,11 @@ function bootstrap(): void {
     hudTimer.textContent = formatTime(snapshot.elapsedSec);
     hudBestTime.textContent = formatTime(Math.max(storedBestTime, snapshot.bestTimeSec));
     hudBiomeName.textContent = snapshot.biome.name;
-    hudTierLabel.textContent = `${snapshot.biome.difficultyLabel} · T${snapshot.mazeTier}`;
-    hudStageLabel.textContent = `Stage ${snapshot.stageIndex + 1}/${snapshot.biome.stages.length} · ${snapshot.stage.name}`;
+    const isCreatureMode = snapshot.biome.mode === 'creatures';
+    hudTierLabel.textContent = isCreatureMode
+      ? `${snapshot.biome.difficultyLabel} · 360° Horde`
+      : `${snapshot.biome.difficultyLabel} · T${snapshot.mazeTier}`;
+    hudStageLabel.textContent = `${isCreatureMode ? 'Wave' : 'Stage'} ${snapshot.stageIndex + 1}/${snapshot.biome.stages.length} · ${snapshot.stage.name}`;
     hudBiomeProgress.style.width = `${Math.round(snapshot.stageProgress * 100)}%`;
 
     hudFireball.classList.toggle('witchfire', snapshot.player.skin === 'elder_witch');
@@ -267,13 +273,16 @@ function bootstrap(): void {
     biomeButtonsContainer.innerHTML = '';
     LANDSCAPE_BIOMES.forEach((biome, idx) => {
       const firstStage = biome.stages[0]!;
+      const isSiege = biome.mode === 'creatures';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = `biome-option-${biome.id}`;
-      btn.className = `biome-option${idx === selectedBiomeIndex ? ' selected' : ''}`;
-      btn.style.setProperty('--option-accent', firstStage.palette.uiAccent);
+      btn.className = `biome-option${isSiege ? ' featured-siege' : ''}${idx === selectedBiomeIndex ? ' selected' : ''}`;
+      btn.style.setProperty('--option-accent', isSiege ? '#ff8a36' : firstStage.palette.uiAccent);
 
-      const propSprite = previewAtlas.getStageSprites(firstStage).wallProps[0];
+      const propSprite = isSiege
+        ? previewCreatures.getFrame('dragon', 0)
+        : previewAtlas.getStageSprites(firstStage).wallProps[0];
       const thumb = document.createElement('img');
       thumb.className = 'biome-thumb';
       thumb.alt = biome.name;
@@ -283,9 +292,12 @@ function bootstrap(): void {
 
       const body = document.createElement('span');
       body.className = 'biome-option-body';
+      const metaText = isSiege
+        ? `360° Creature Horde · Goblins → Skeletons → Orcs → Dark Knights → Dragons`
+        : `${biome.difficultyLabel} · ${biome.stages.length} Stages · ${biome.bpm} BPM`;
       body.innerHTML = `
         <span class="biome-option-name">${biome.name}</span>
-        <span class="biome-option-meta">${biome.difficultyLabel} · ${biome.stages.length} Stages · ${biome.bpm} BPM</span>
+        <span class="biome-option-meta">${metaText}</span>
       `;
 
       btn.appendChild(thumb);

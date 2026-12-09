@@ -50,6 +50,7 @@ export class AudioSynth {
         this.tone('sawtooth', 260, 740, 0.09, 0.16);
         break;
       case 'wall_destroyed':
+      case 'creature_slain':
         this.playWallExplosion();
         break;
       case 'rotation_reversed':

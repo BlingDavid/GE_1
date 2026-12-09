@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LANDSCAPE_BIOMES } from '../src/game/biomes';
+import { getAllCreatureSpriteDefinitions } from '../src/engine/render/creatures';
 import { refineGridTo32Bit } from '../src/engine/render/pixelCompiler';
 import { getAllCharacterSpriteDefinitions } from '../src/engine/render/sprite';
 import type { PixelSpriteDefinition } from '../src/engine/core/types';
@@ -25,24 +26,27 @@ function assertValidSpriteGrid(name: string, def: PixelSpriteDefinition, expecte
   }
 }
 
-describe('16-bit medieval pixel-art landscape & character atlas integrity', () => {
-  it('verifies all 4 landscapes have 5 progressive stages (20 stages total), monotonic difficulty, and valid pixel grids', () => {
-    expect(LANDSCAPE_BIOMES.length).toBe(4);
+describe('32-bit medieval pixel-art landscape, character, & creature atlas integrity', () => {
+  it('verifies all 5 realms have 5 progressive stages (25 stages total), monotonic maze difficulty, and valid pixel grids', () => {
+    expect(LANDSCAPE_BIOMES.length).toBe(5);
+
+    const mazeBiomes = LANDSCAPE_BIOMES.filter((b) => b.mode !== 'creatures');
+    expect(mazeBiomes.length).toBe(4);
+    for (let i = 1; i < mazeBiomes.length; i++) {
+      const prev = mazeBiomes[i - 1]!;
+      const biome = mazeBiomes[i]!;
+      expect(biome.baseWallSpeed, `${biome.id} baseWallSpeed > ${prev.id}`).toBeGreaterThan(prev.baseWallSpeed);
+      expect(biome.maxWallSpeed, `${biome.id} maxWallSpeed > ${prev.id}`).toBeGreaterThan(prev.maxWallSpeed);
+      expect(biome.baseRotationSpeed, `${biome.id} baseRotationSpeed > ${prev.id}`).toBeGreaterThan(prev.baseRotationSpeed);
+      expect(biome.ringSpacingScale, `${biome.id} tighter ringSpacingScale`).toBeLessThan(prev.ringSpacingScale);
+      expect(biome.reverseIntervalScale, `${biome.id} quicker reversals`).toBeLessThan(prev.reverseIntervalScale);
+      expect(biome.bpm, `${biome.id} higher BPM`).toBeGreaterThan(prev.bpm);
+    }
 
     for (let bIdx = 0; bIdx < LANDSCAPE_BIOMES.length; bIdx++) {
       const biome = LANDSCAPE_BIOMES[bIdx]!;
       expect(biome.stages.length, `${biome.id} must have 5 medieval stages`).toBe(5);
       expect(biome.difficultyRank).toBe(bIdx + 1);
-
-      if (bIdx > 0) {
-        const prev = LANDSCAPE_BIOMES[bIdx - 1]!;
-        expect(biome.baseWallSpeed, `${biome.id} baseWallSpeed > ${prev.id}`).toBeGreaterThan(prev.baseWallSpeed);
-        expect(biome.maxWallSpeed, `${biome.id} maxWallSpeed > ${prev.id}`).toBeGreaterThan(prev.maxWallSpeed);
-        expect(biome.baseRotationSpeed, `${biome.id} baseRotationSpeed > ${prev.id}`).toBeGreaterThan(prev.baseRotationSpeed);
-        expect(biome.ringSpacingScale, `${biome.id} tighter ringSpacingScale`).toBeLessThan(prev.ringSpacingScale);
-        expect(biome.reverseIntervalScale, `${biome.id} quicker reversals`).toBeLessThan(prev.reverseIntervalScale);
-        expect(biome.bpm, `${biome.id} higher BPM`).toBeGreaterThan(prev.bpm);
-      }
 
       let prevStart = -1;
       for (const stage of biome.stages) {
@@ -69,6 +73,19 @@ describe('16-bit medieval pixel-art landscape & character atlas integrity', () =
 
     for (const [name, def] of Object.entries(defs)) {
       assertValidSpriteGrid(name, def, 32);
+    }
+  });
+
+  it('verifies all 6 medieval siege creature archetypes (12 animated frames) are valid and refine cleanly to 32-bit art', () => {
+    const defs = getAllCreatureSpriteDefinitions();
+    expect(Object.keys(defs).length).toBe(12);
+
+    for (const [name, def] of Object.entries(defs)) {
+      const expected = name.includes('dragon') ? 20 : 16;
+      assertValidSpriteGrid(name, def, expected);
+      const refined = refineGridTo32Bit(def);
+      expect(refined.width).toBe(expected * 2);
+      expect(refined.height).toBe(expected * 2);
     }
   });
 

@@ -5,11 +5,150 @@ import type {
   SimulationSnapshot,
   WallSegment,
 } from '../core/types';
-import { TWO_PI, getSectorArc, normalizeAngle } from '../math/polar';
+import { TWO_PI, angularDistance, getSectorArc, normalizeAngle, shortestAngleDelta } from '../math/polar';
 
 const AUTOPILOT_DEADZONE_RAD = 0.035;
 const MAX_LOOKAHEAD_RINGS = 4;
 const EPSILON = 1e-4;
+const CREATURE_CANDIDATE_COUNT = 36;
+
+interface PredictedCreature {
+  angleAtArrive: number;
+  tArrive: number;
+  tClear: number;
+  halfPad: number;
+  currentAngle: number;
+}
+
+function isTransitPathSafe(
+  fromAngle: number,
+  dir: -1 | 1,
+  travelDist: number,
+  angularSpeed: number,
+  threats: readonly PredictedCreature[],
+): boolean {
+  if (travelDist <= EPSILON) return true;
+  for (let i = 0; i < threats.length; i++) {
+    const t = threats[i]!;
+    if (t.tArrive > travelDist / angularSpeed + 0.08) continue;
+    const distToThreat =
+      dir === 1
+        ? normalizeAngle(t.currentAngle - fromAngle)
+        : normalizeAngle(fromAngle - t.currentAngle);
+    if (distToThreat <= travelDist + t.halfPad * 0.7) {
+      const tPass = distToThreat / angularSpeed;
+      if (tPass >= t.tArrive - 0.07 && tPass <= t.tClear + 0.05) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function computeCreatureAutopilotInput(
+  snapshot: SimulationSnapshot,
+  config: EngineConfig,
+): InputState {
+  const playerMinR = config.playerOrbitRadius - config.playerRadialHalfSize;
+  const playerMaxR = config.playerOrbitRadius + config.playerRadialHalfSize;
+  const wallSpeed = Math.max(1, snapshot.wallSpeed);
+  const playerAngle = snapshot.player.angle;
+  const creatures = snapshot.creatures;
+
+  const threats: PredictedCreature[] = [];
+  for (let i = 0; i < creatures.length; i++) {
+    const c = creatures[i]!;
+    const cInner = c.distance - c.radialHalfSize;
+    const cOuter = c.distance + c.radialHalfSize;
+    if (cOuter < playerMinR - 2 || cInner > config.spawnRadius * 1.05) continue;
+
+    const speed = Math.max(1, wallSpeed * c.speedMul);
+    const tArrive = Math.max(0, (cInner - playerMaxR) / speed);
+    if (tArrive > 1.45) continue;
+
+    const tClear = Math.max(0, (cOuter - playerMinR) / speed);
+    threats.push({
+      currentAngle: c.angle,
+      angleAtArrive: normalizeAngle(c.angle + c.angularDrift * tArrive),
+      tArrive,
+      tClear,
+      halfPad: c.angularHalfWidth + c.weaveAmp + config.playerAngularHalfSize + 0.07,
+    });
+  }
+
+  if (threats.length === 0) {
+    return { left: false, right: false };
+  }
+
+  let bestScore = Number.NEGATIVE_INFINITY;
+  let bestDir: -1 | 0 | 1 = 0;
+  let bestDist = 0;
+
+  for (let k = 0; k < CREATURE_CANDIDATE_COUNT; k++) {
+    const candAngle = (k / CREATURE_CANDIDATE_COUNT) * TWO_PI;
+    const cwDist = normalizeAngle(candAngle - playerAngle);
+    const ccwDist = normalizeAngle(playerAngle - candAngle);
+    const cwOk = isTransitPathSafe(playerAngle, 1, cwDist, config.playerAngularSpeed, threats);
+    const ccwOk = isTransitPathSafe(playerAngle, -1, ccwDist, config.playerAngularSpeed, threats);
+
+    let dir: -1 | 0 | 1 = 0;
+    let travelDist = 0;
+    let blocked = false;
+    if (cwDist <= EPSILON || ccwDist <= EPSILON) {
+      dir = 0;
+      travelDist = 0;
+    } else if (cwOk && ccwOk) {
+      if (cwDist <= ccwDist) { dir = 1; travelDist = cwDist; }
+      else { dir = -1; travelDist = ccwDist; }
+    } else if (cwOk) {
+      dir = 1; travelDist = cwDist;
+    } else if (ccwOk) {
+      dir = -1; travelDist = ccwDist;
+    } else {
+      blocked = true;
+      if (cwDist <= ccwDist) { dir = 1; travelDist = cwDist; }
+      else { dir = -1; travelDist = ccwDist; }
+    }
+
+    const travelTime = travelDist / config.playerAngularSpeed;
+    let score = blocked ? -900 : 0;
+    score -= travelDist * 1.25;
+
+    for (let i = 0; i < threats.length; i++) {
+      const t = threats[i]!;
+      const angDist = angularDistance(candAngle, t.angleAtArrive);
+      const urgency = 1 / (0.14 + t.tArrive);
+
+      if (angDist < t.halfPad) {
+        score -= (t.halfPad - angDist) * 180 * urgency + (t.tArrive < 0.65 ? 360 : 75);
+      } else {
+        score += Math.min(0.45, angDist - t.halfPad) * 16 * urgency;
+      }
+
+      if (t.tArrive < 0.55 && travelTime > t.tArrive + 0.03 && angDist < t.halfPad + 0.14) {
+        score -= 180;
+      }
+      if (t.tArrive === 0 && t.tClear > 0 && angDist >= t.halfPad) {
+        score += 45;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestDir = dir;
+      bestDist = travelDist;
+    }
+  }
+
+  if (bestDir === 0 || bestDist <= AUTOPILOT_DEADZONE_RAD) {
+    return { left: false, right: false };
+  }
+  const delta = shortestAngleDelta(playerAngle, normalizeAngle(playerAngle + bestDir * bestDist));
+  if (Math.abs(delta) <= AUTOPILOT_DEADZONE_RAD) {
+    return { left: false, right: false };
+  }
+  return bestDir < 0 ? { left: true, right: false } : { left: false, right: true };
+}
 
 interface IncomingRing {
   distance: number;
@@ -170,8 +309,8 @@ function evaluateDirectionalPath(
 }
 
 /**
- * Fair, input-only radial maze autopilot.
- * Inspects incoming curved wall rings and active radial dividers from the public
+ * Fair, input-only radial maze & 360° creature siege autopilot.
+ * Inspects incoming curved wall rings, radial dividers, and charging creatures from the public
  * `SimulationSnapshot` and emits standard `{ left, right }` steering commands.
  */
 export function computeAutopilotInput(
@@ -180,6 +319,10 @@ export function computeAutopilotInput(
 ): InputState {
   if (snapshot.phase !== 'playing' || !snapshot.player.alive) {
     return { left: false, right: false };
+  }
+
+  if (snapshot.creatures.length > 0 && snapshot.walls.length === 0) {
+    return computeCreatureAutopilotInput(snapshot, config);
   }
 
   const playerMinR = config.playerOrbitRadius - config.playerRadialHalfSize;

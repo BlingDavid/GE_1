@@ -262,7 +262,11 @@ describe('Headless 240Hz Multi-Realm & Endless Odyssey Playtest Suite', () => {
       { label: 'Moonlit Crystal Dominion', biomeIndex: 3, endlessMode: false, seed: 101, targetSec: 65, expectedFinalStageName: 'Eclipse Citadel' },
       { label: 'Moonlit Crystal Dominion', biomeIndex: 3, endlessMode: false, seed: 202, targetSec: 65, expectedFinalStageName: 'Eclipse Citadel' },
       { label: 'Moonlit Crystal Dominion', biomeIndex: 3, endlessMode: false, seed: 303, targetSec: 65, expectedFinalStageName: 'Eclipse Citadel' },
-      // 5. Full Endless Odyssey (all 4 realms)
+      // 5. Monster Siege (360° Creature Horde: Goblins -> Skeletons -> Orcs -> Dark Knights -> Dragons)
+      { label: 'Monster Siege (360°)', biomeIndex: 4, endlessMode: false, seed: 101, targetSec: 65, expectedFinalStageName: "Dragon's Wrath" },
+      { label: 'Monster Siege (360°)', biomeIndex: 4, endlessMode: false, seed: 202, targetSec: 65, expectedFinalStageName: "Dragon's Wrath" },
+      { label: 'Monster Siege (360°)', biomeIndex: 4, endlessMode: false, seed: 303, targetSec: 65, expectedFinalStageName: "Dragon's Wrath" },
+      // 6. Full Endless Odyssey (all 4 classic realms)
       { label: 'Endless Odyssey (All 4)', biomeIndex: 0, endlessMode: true, seed: 777, targetSec: 220, expectedRealmsCount: 4 },
     ];
 

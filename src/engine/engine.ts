@@ -262,7 +262,7 @@ export class GE1Engine {
     this.renderer.render(snapshot, frameDt);
 
     const workMs = performance.now() - workStart;
-    this.recordPerf(frameDt, workMs, snapshot.walls.length + snapshot.dividers.length);
+    this.recordPerf(frameDt, workMs, snapshot.walls.length + snapshot.dividers.length + snapshot.creatures.length);
     this.notifyHud(snapshot, false);
 
     this.rafId = requestAnimationFrame(this.loop);

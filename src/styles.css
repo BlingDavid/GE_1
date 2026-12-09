@@ -511,6 +511,16 @@ body {
   gap: 8px;
 }
 
+.biome-option.featured-siege {
+  grid-column: 1 / -1;
+  background: linear-gradient(90deg, rgba(168, 30, 34, 0.22), rgba(255, 138, 54, 0.14));
+  border-color: rgba(255, 138, 54, 0.62);
+}
+
+.biome-option.featured-siege:hover {
+  background: linear-gradient(90deg, rgba(188, 38, 42, 0.32), rgba(255, 138, 54, 0.22));
+}
+
 .biome-option {
   appearance: none;
   text-align: left;

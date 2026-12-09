@@ -8,7 +8,11 @@ export type AdventurerSkin = 'master_wizard' | 'elder_witch';
 
 export type FireballElement = 'red' | 'green';
 
-export type DifficultyLabel = 'Apprentice' | 'Knight' | 'Warden' | 'Sovereign';
+export type DifficultyLabel = 'Apprentice' | 'Knight' | 'Warden' | 'Sovereign' | 'Siege';
+
+export type BiomeMode = 'maze' | 'creatures';
+
+export type CreatureKind = 'goblin' | 'skeleton' | 'orc' | 'shadow_bat' | 'dark_knight' | 'dragon';
 
 export interface PixelSpriteDefinition {
   readonly grid: readonly string[];
@@ -73,8 +77,10 @@ export interface BiomeDefinition {
   id: string;
   name: string;
   subtitle: string;
-  difficultyRank: 1 | 2 | 3 | 4;
+  difficultyRank: 1 | 2 | 3 | 4 | 5;
   difficultyLabel: DifficultyLabel;
+  /** 'maze' for classic incoming landscape wall arcs; 'creatures' for 360° monster onslaught */
+  mode?: BiomeMode;
   /** Logical circular lane divisions (e.g., 6, 7, 8) */
   sectors: number;
   /** Base inward landscape speed in world units per second */
@@ -165,7 +171,41 @@ export interface RadialDivider {
 }
 
 /**
- * Outward-flying wizard fireball projectile that destroys the incoming wall directly ahead.
+ * Free-roaming medieval creature charging in from any 360° direction around the circular arena.
+ */
+export interface CreatureEntity {
+  id: number;
+  kind: CreatureKind;
+  /** World-frame angle in [0, 2π) */
+  angle: number;
+  /** Radial center distance from center (world units) */
+  distance: number;
+  /** Radial speed multiplier relative to current simulation wallSpeed */
+  speedMul: number;
+  /** Steady angular curve/swoop speed (radians/sec) */
+  angularDrift: number;
+  /** Sinusoidal weave amplitude (radians) for lively creature motion */
+  weaveAmp: number;
+  /** Sinusoidal weave frequency (radians/sec) */
+  weaveFreq: number;
+  /** Initial weave phase offset */
+  weavePhase: number;
+  /** Collision radial half-size (world units) */
+  radialHalfSize: number;
+  /** Collision angular half-width (radians) at player orbit */
+  angularHalfWidth: number;
+  /** Visual pixel sprite render size (world units) */
+  renderSize: number;
+  /** Stage ID when spawned */
+  stageId: string;
+  /** Animation clock accumulator */
+  animTime: number;
+  /** Whether the creature has already passed the player's orbit */
+  passed: boolean;
+}
+
+/**
+ * Outward-flying wizard fireball projectile that destroys the incoming wall or creature directly ahead.
  */
 export interface FireballProjectile {
   id: number;
@@ -186,7 +226,7 @@ export interface FireballProjectile {
 }
 
 /**
- * Fiery explosion effect left behind where a fireball obliterated a curved wall segment.
+ * Fiery explosion effect left behind where a fireball obliterated a curved wall or creature.
  */
 export interface WallExplosion {
   id: number;
@@ -197,6 +237,8 @@ export interface WallExplosion {
   element: FireballElement;
   ageSec: number;
   durationSec: number;
+  /** When set, renders a centered radial burst at this world angle (for slain creatures) */
+  centerAngle?: number;
 }
 
 export interface MazeChunk {
@@ -232,6 +274,7 @@ export type EngineEvent =
   | { type: 'wall_passed'; count: number }
   | { type: 'fireball_cast'; remainingCharges: number }
   | { type: 'wall_destroyed'; sector: number; distance: number; remainingCharges: number }
+  | { type: 'creature_slain'; kind: CreatureKind; distance: number; remainingCharges: number }
   | { type: 'stage_changed'; biomeId: string; fromStageId: string; toStageId: string; stageIndex: number; stageName: string }
   | { type: 'biome_changed'; fromBiomeId: string; toBiomeId: string; elapsedSec: number }
   | { type: 'tier_changed'; tier: MazeTier }
@@ -248,7 +291,7 @@ export interface PerformanceMetrics {
   p95FrameWorkMs: number;
   /** Theoretical max FPS capacity based on frame work time (1000 / avgFrameWorkMs) */
   capacityFps: number;
-  /** Number of rendered walls + dividers in latest frame */
+  /** Number of rendered walls + dividers + creatures in latest frame */
   activeObstacles: number;
 }
 
@@ -280,6 +323,7 @@ export interface SimulationSnapshot {
   player: Readonly<PlayerState>;
   walls: readonly WallSegment[];
   dividers: readonly RadialDivider[];
+  creatures: readonly CreatureEntity[];
   fireballs: readonly FireballProjectile[];
   explosions: readonly WallExplosion[];
   endlessMode: boolean;

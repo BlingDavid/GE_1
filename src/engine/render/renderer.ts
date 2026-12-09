@@ -1,6 +1,7 @@
 import type {
   AmbientParticleKind,
   BiomePalette,
+  CreatureEntity,
   EngineConfig,
   FireballElement,
   FireballProjectile,
@@ -12,6 +13,7 @@ import type {
   WallSegment,
 } from '../core/types';
 import { TWO_PI, getSectorArc } from '../math/polar';
+import { CreatureSpriteBank } from './creatures';
 import { StageSpriteAtlas, blendPalettesInto, compileRefined32BitSprite, parseHexRgb } from './pixelCompiler';
 import { AdventurerSpriteBank, type AdventurerFrameKey } from './sprite';
 
@@ -110,11 +112,13 @@ export class CanvasRenderer {
 
   private readonly config: EngineConfig;
   private readonly spriteBank = new AdventurerSpriteBank();
+  private readonly creatureSprites = new CreatureSpriteBank();
   private readonly stageAtlas = new StageSpriteAtlas();
   private readonly fireballFrames: Record<FireballElement, readonly [HTMLCanvasElement, HTMLCanvasElement]>;
   private readonly particles: AmbientParticle[] = [];
   private readonly groundProps: GroundProp[] = [];
   private readonly sortedWallsScratch: WallSegment[] = [];
+  private readonly sortedCreaturesScratch: CreatureEntity[] = [];
   private readonly activePalette: BiomePalette;
 
   private virtualWidth = 604;
@@ -142,6 +146,7 @@ export class CanvasRenderer {
     this.config = config;
     this.activePalette = { ...config.biomes[0]!.stages[0]!.palette };
     this.stageAtlas.precompileBiomes(config.biomes);
+    this.creatureSprites.precompileAll();
 
     const compileFire = (el: FireballElement): readonly [HTMLCanvasElement, HTMLCanvasElement] => {
       const palette = FIREBALL_PALETTES[el];
@@ -310,6 +315,23 @@ export class CanvasRenderer {
     }
 
     for (let i = 0; i < wallCount; i++) this.drawCurvedLandscapeWall(ctx, this.sortedWallsScratch[i]!, pal, snapshot.stage);
+
+    // Zero-GC outer-to-inner insertion sort for 360° charging creatures
+    const creatures = snapshot.creatures;
+    const creatureCount = creatures.length;
+    this.sortedCreaturesScratch.length = creatureCount;
+    for (let i = 0; i < creatureCount; i++) this.sortedCreaturesScratch[i] = creatures[i]!;
+    for (let i = 1; i < creatureCount; i++) {
+      const cur = this.sortedCreaturesScratch[i]!;
+      let j = i - 1;
+      while (j >= 0 && this.sortedCreaturesScratch[j]!.distance < cur.distance) {
+        this.sortedCreaturesScratch[j + 1] = this.sortedCreaturesScratch[j]!;
+        j--;
+      }
+      this.sortedCreaturesScratch[j + 1] = cur;
+    }
+    for (let i = 0; i < creatureCount; i++) this.drawCreature(ctx, this.sortedCreaturesScratch[i]!);
+
     for (let i = 0; i < snapshot.explosions.length; i++) this.drawWallExplosion(ctx, snapshot.explosions[i]!);
     for (let i = 0; i < snapshot.fireballs.length; i++) this.drawFireball(ctx, snapshot.fireballs[i]!);
 
@@ -529,13 +551,85 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private drawCreature(ctx: CanvasRenderingContext2D, creature: CreatureEntity): void {
+    const r = creature.distance;
+    if (r > this.config.spawnRadius * 1.04 || r < this.config.coreRadius * 0.48) return;
+
+    const animSpeed = creature.kind === 'shadow_bat' ? 9 : creature.kind === 'dragon' ? 5.5 : 6.5;
+    const frameIdx = (Math.floor(creature.animTime * animSpeed) % 2) as 0 | 1;
+    const sprite = this.creatureSprites.getFrame(creature.kind, frameIdx);
+    const sz = creature.renderSize;
+
+    const px = Math.cos(creature.angle) * r;
+    const py = Math.sin(creature.angle) * r;
+
+    ctx.save();
+    ctx.translate(px, py);
+    // Rotate so the creature's front/head/weapons face INWARD toward the center wizard
+    ctx.rotate(creature.angle + Math.PI * 0.5);
+
+    // Subtle menacing aura under elite creatures (Crimson Dragons & Dark Knights)
+    if (creature.kind === 'dragon') {
+      ctx.beginPath();
+      ctx.arc(0, 2, sz * 0.42, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(255, 102, 42, 0.24)';
+      ctx.fill();
+    } else if (creature.kind === 'dark_knight') {
+      ctx.beginPath();
+      ctx.arc(0, 1, sz * 0.36, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(230, 41, 57, 0.2)';
+      ctx.fill();
+    }
+
+    // Crisp pixel ground shadow
+    ctx.fillStyle = 'rgba(10, 7, 14, 0.56)';
+    ctx.fillRect(-sz * 0.3, sz * 0.28, sz * 0.6, Math.max(3.5, sz * 0.13));
+
+    // Lively bob/tilt as the creature charges inward
+    const bobY = Math.sin(creature.animTime * animSpeed * 1.8) * 1.8;
+    ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5 + bobY, sz, sz);
+    ctx.restore();
+  }
+
   private drawWallExplosion(ctx: CanvasRenderingContext2D, exp: WallExplosion): void {
     const p = Math.min(1, Math.max(0, exp.ageSec / exp.durationSec));
     const fade = 1 - p;
     const theme = FIRE_THEMES[exp.element];
-    const { start, end } = getSectorArc(exp.sector, exp.sectorCount);
     const midR = (exp.innerDistance + exp.outerDistance) * 0.5;
     const thickness = exp.outerDistance - exp.innerDistance;
+
+    // Centered radial fiery burst when a creature is slain by a fireball
+    if (exp.centerAngle !== undefined) {
+      const cx = Math.cos(exp.centerAngle) * midR;
+      const cy = Math.sin(exp.centerAngle) * midR;
+      if (p < 0.35) {
+        ctx.globalAlpha = (1 - p / 0.35) * 0.85;
+        ctx.beginPath();
+        ctx.arc(cx, cy, thickness * (0.65 + p * 1.4), 0, TWO_PI);
+        ctx.fillStyle = p < 0.14 ? theme.flashHot : theme.flashMid;
+        ctx.fill();
+      }
+      for (let i = 0; i < 8; i++) {
+        const seed = exp.id * 17 + i * 29;
+        const burstA = (i / 8) * TWO_PI + (seed % 5) * 0.12;
+        const spread = (8 + (seed % 14)) * p * 1.65;
+        const px = cx + Math.cos(burstA) * spread;
+        const py = cy + Math.sin(burstA) * spread;
+        const swell = p < 0.28 ? 0.6 + (p / 0.28) * 0.65 : 1.25 * (1 - (p - 0.28) / 0.72);
+        const outerSz = Math.max(4, (16 + (seed % 6)) * swell);
+        const midSz = outerSz * 0.68, coreSz = outerSz * 0.38;
+
+        ctx.globalAlpha = Math.min(1, fade * 1.25);
+        ctx.fillStyle = p > 0.68 ? theme.smoke : theme.outer;
+        ctx.fillRect(px - outerSz * 0.5, py - outerSz * 0.5, outerSz, outerSz);
+        if (p < 0.85) { ctx.fillStyle = theme.mid; ctx.fillRect(px - midSz * 0.5, py - midSz * 0.5, midSz, midSz); }
+        if (p < 0.58) { ctx.fillStyle = p < 0.22 ? theme.coreHot : theme.coreWarm; ctx.fillRect(px - coreSz * 0.5, py - coreSz * 0.5, coreSz, coreSz); }
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    const { start, end } = getSectorArc(exp.sector, exp.sectorCount);
 
     if (p < 0.35) {
       ctx.globalAlpha = (1 - p / 0.35) * 0.85;
