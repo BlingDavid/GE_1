@@ -69,12 +69,43 @@ export class GE1Engine {
           this.startRun();
         } else if (snap.phase === 'paused') {
           this.resume();
+        } else if (snap.phase === 'boon') {
+          this.pickBoon(0);
         } else if (snap.phase === 'playing') {
           this.castFireball();
         }
       },
       onCastFireball: () => {
         this.castFireball();
+      },
+      onCastFrostNova: () => {
+        this.castFrostNova();
+      },
+      onCastDash: () => {
+        this.castArcaneDash();
+      },
+      onCastLightning: () => {
+        const snap = this.simulation.getReadonlySnapshot();
+        if (snap.phase === 'gameover' || snap.phase === 'paused') {
+          this.startRun();
+        } else {
+          this.castChainLightning();
+        }
+      },
+      onDigitKey: (digit) => {
+        const snap = this.simulation.getReadonlySnapshot();
+        if (snap.phase === 'boon') {
+          if (digit >= 1 && digit <= 3) {
+            this.pickBoon(digit - 1);
+          }
+          return;
+        }
+        if (snap.phase === 'playing') {
+          if (digit === 1) this.castFireball();
+          else if (digit === 2) this.castFrostNova();
+          else if (digit === 3) this.castArcaneDash();
+          else if (digit === 4) this.castChainLightning();
+        }
       },
       onPause: () => {
         const snap = this.simulation.getReadonlySnapshot();
@@ -113,6 +144,7 @@ export class GE1Engine {
   public startRun(seed?: number): void {
     this.audio.unlock();
     this.clock.reset();
+    this.simulation.setAutoPickBoons(this.autopilotEnabled);
     this.simulation.startRun(seed);
     this.notifyHud(this.simulation.getReadonlySnapshot(), true);
   }
@@ -139,6 +171,43 @@ export class GE1Engine {
       this.notifyHud(this.simulation.getReadonlySnapshot(), true);
     }
     return cast;
+  }
+
+  public castFrostNova(): boolean {
+    this.audio.unlock();
+    const cast = this.simulation.castFrostNova();
+    if (cast) {
+      this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+    }
+    return cast;
+  }
+
+  public castArcaneDash(): boolean {
+    this.audio.unlock();
+    const cast = this.simulation.castArcaneDash();
+    if (cast) {
+      this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+    }
+    return cast;
+  }
+
+  public castChainLightning(): boolean {
+    this.audio.unlock();
+    const cast = this.simulation.castChainLightning();
+    if (cast) {
+      this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+    }
+    return cast;
+  }
+
+  public pickBoon(optionIndex: number): boolean {
+    this.audio.unlock();
+    const picked = this.simulation.pickBoon(optionIndex);
+    if (picked) {
+      this.clock.reset();
+      this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+    }
+    return picked;
   }
 
   public togglePause(): void {
@@ -170,10 +239,12 @@ export class GE1Engine {
 
   public setAutopilot(enabled: boolean): void {
     this.autopilotEnabled = enabled;
+    this.simulation.setAutoPickBoons(enabled);
   }
 
   public toggleAutopilot(): boolean {
     this.autopilotEnabled = !this.autopilotEnabled;
+    this.simulation.setAutoPickBoons(this.autopilotEnabled);
     return this.autopilotEnabled;
   }
 

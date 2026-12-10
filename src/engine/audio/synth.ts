@@ -49,12 +49,32 @@ export class AudioSynth {
       case 'fireball_cast':
         this.tone('sawtooth', 260, 740, 0.09, 0.16);
         break;
+      case 'frost_nova_cast':
+        this.tone('sine', 920, 340, 0.1, 0.28);
+        this.tone('triangle', 1320, 660, 0.06, 0.22, 0.04);
+        break;
+      case 'dash_cast':
+        this.tone('triangle', 420, 1180, 0.08, 0.12);
+        break;
+      case 'lightning_cast':
+        this.tone('sawtooth', 1240, 220, 0.1, 0.14);
+        this.tone('square', 880, 1480, 0.06, 0.1, 0.05);
+        break;
+      case 'boon_picked':
+        [392, 523.25, 659.25, 783.99].forEach((n, i) => this.tone('triangle', n, n, 0.065, 0.18, i * 0.045));
+        break;
       case 'wall_destroyed':
       case 'creature_slain':
         this.playWallExplosion();
         break;
       case 'rotation_reversed':
         this.tone('sine', 280, 480, 0.045, 0.11);
+        break;
+      case 'shield_broken':
+        this.tone('triangle', 740, 280, 0.11, 0.22);
+        break;
+      case 'player_damaged':
+        this.tone('sawtooth', 260, 95, 0.13, 0.2);
         break;
       case 'player_hit':
         this.tone('sawtooth', 190, 38, 0.16, 0.28);

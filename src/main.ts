@@ -2,6 +2,7 @@ import './styles.css';
 import { GE1Engine } from './engine/engine';
 import type {
   AdventurerSkin,
+  BoonDefinition,
   EngineEvent,
   GamePhase,
   PerformanceMetrics,
@@ -16,8 +17,8 @@ import { createDefaultGameConfig } from './game/config';
 const BEST_TIME_STORAGE_KEY = 'ge1_wildward_best_time_sec';
 
 const SKIN_OPTIONS: readonly { id: AdventurerSkin; label: string; meta: string }[] = [
-  { id: 'master_wizard', label: 'Master Wizard', meta: 'Red Fireball' },
-  { id: 'elder_witch', label: 'Elder Witch', meta: 'Green Fireball' },
+  { id: 'master_wizard', label: 'Master Wizard', meta: 'Red Fire · Gold Storm' },
+  { id: 'elder_witch', label: 'Elder Witch', meta: 'Green Fire · Hex Storm' },
 ];
 
 function formatTime(sec: number): string {
@@ -59,17 +60,25 @@ function bootstrap(): void {
   const hudBiomeName = requireEl<HTMLElement>('hud-biome-name');
   const hudTierLabel = requireEl<HTMLElement>('hud-tier-label');
   const hudStageLabel = requireEl<HTMLElement>('hud-stage-label');
+  const hudKills = requireEl<HTMLElement>('hud-kills');
   const hudBiomeProgress = requireEl<HTMLElement>('hud-biome-progress');
   const hudTimer = requireEl<HTMLElement>('hud-timer');
+  const hudHearts = requireEl<HTMLElement>('hud-hearts');
   const hudBestTime = requireEl<HTMLElement>('hud-best-time');
   const btnAi = requireEl<HTMLButtonElement>('btn-ai');
   const btnMute = requireEl<HTMLButtonElement>('btn-mute');
   const btnPause = requireEl<HTMLButtonElement>('btn-pause');
 
-  const hudFireball = requireEl<HTMLElement>('hud-fireball');
+  const hudAbilities = requireEl<HTMLElement>('hud-fireball');
   const btnFireball = requireEl<HTMLButtonElement>('btn-fireball');
   const fireballPips = requireEl<HTMLElement>('fireball-pips');
   const fireballCount = requireEl<HTMLElement>('fireball-count');
+  const btnFrostNova = requireEl<HTMLButtonElement>('btn-frost-nova');
+  const frostStatus = requireEl<HTMLElement>('frost-status');
+  const btnDash = requireEl<HTMLButtonElement>('btn-dash');
+  const dashStatus = requireEl<HTMLElement>('dash-status');
+  const btnLightning = requireEl<HTMLButtonElement>('btn-lightning');
+  const lightningStatus = requireEl<HTMLElement>('lightning-status');
 
   const perfPill = requireEl<HTMLElement>('perf-pill');
   const perfText = requireEl<HTMLElement>('perf-text');
@@ -79,10 +88,13 @@ function bootstrap(): void {
   const biomeToastTitle = requireEl<HTMLElement>('biome-toast-title');
 
   const overlayTitle = requireEl<HTMLElement>('overlay-title');
+  const overlayBoon = requireEl<HTMLElement>('overlay-boon');
+  const boonCardsContainer = requireEl<HTMLElement>('boon-cards');
   const overlayPause = requireEl<HTMLElement>('overlay-pause');
   const pauseStageDesc = requireEl<HTMLElement>('pause-stage-desc');
   const overlayGameOver = requireEl<HTMLElement>('overlay-gameover');
   const skinButtonsContainer = requireEl<HTMLElement>('skin-buttons');
+  const siegeHeroSlot = requireEl<HTMLElement>('siege-hero-slot');
   const biomeButtonsContainer = requireEl<HTMLElement>('biome-buttons');
   const toggleEndless = requireEl<HTMLInputElement>('toggle-endless');
 
@@ -98,7 +110,9 @@ function bootstrap(): void {
   const gameoverBiome = requireEl<HTMLElement>('gameover-biome');
   const statTime = requireEl<HTMLElement>('stat-time');
   const statBest = requireEl<HTMLElement>('stat-best');
+  const statTierLabel = requireEl<HTMLElement>('stat-tier-label');
   const statTier = requireEl<HTMLElement>('stat-tier');
+  const statWallsLabel = requireEl<HTMLElement>('stat-walls-label');
   const statWalls = requireEl<HTMLElement>('stat-walls');
   const touchHint = requireEl<HTMLElement>('touch-hint');
 
@@ -107,27 +121,67 @@ function bootstrap(): void {
   const previewAtlas = new StageSpriteAtlas();
   previewAtlas.precompileBiomes(LANDSCAPE_BIOMES);
 
-  let selectedBiomeIndex = 0;
+  // Default to Monster Siege (the main 360° roguelike creature campaign)
+  const siegeIndex = Math.max(
+    0,
+    LANDSCAPE_BIOMES.findIndex((b) => b.mode === 'creatures'),
+  );
+  let selectedBiomeIndex = siegeIndex;
   let selectedSkin: AdventurerSkin = 'master_wizard';
   let storedBestTime = loadBestTime();
   let runBeatRecord = false;
   let lastRenderedPhase: GamePhase | null = null;
-  let lastFireballCharges = -1;
+  let lastFireballKey = '';
+  let lastHeartsKey = '';
   let lastAccent = '';
   let toastTimeout: number | null = null;
   let showPerf = true;
 
   const config = createDefaultGameConfig();
 
+  const renderHearts = (hp: number, maxHp: number, hasShield: boolean): void => {
+    const key = `${hp}/${maxHp}/${hasShield ? 1 : 0}`;
+    if (key === lastHeartsKey) return;
+    lastHeartsKey = key;
+
+    hudHearts.innerHTML = '';
+    for (let i = 0; i < maxHp; i++) {
+      const heart = document.createElement('span');
+      heart.className = `heart-icon${i >= hp ? ' empty' : ''}`;
+      heart.textContent = i < hp ? '♥' : '♡';
+      heart.setAttribute('aria-hidden', 'true');
+      hudHearts.appendChild(heart);
+    }
+    if (hasShield) {
+      const ward = document.createElement('span');
+      ward.className = 'ward-badge';
+      ward.textContent = 'AEGIS';
+      hudHearts.appendChild(ward);
+    }
+    hudHearts.setAttribute('aria-label', `${hp} of ${maxHp} hearts${hasShield ? ' plus Arcane Aegis shield' : ''}`);
+  };
+
   const renderFireballPips = (charges: number, maxCharges: number): void => {
+    const key = `${charges}/${maxCharges}`;
+    if (key === lastFireballKey) return;
+    lastFireballKey = key;
+
     fireballPips.innerHTML = '';
-    for (let i = 0; i < maxCharges; i++) {
+    const visiblePips = Math.min(maxCharges, 7);
+    for (let i = 0; i < visiblePips; i++) {
       const pip = document.createElement('span');
       pip.className = `fireball-pip${i >= charges ? ' spent' : ''}`;
       fireballPips.appendChild(pip);
     }
     fireballCount.textContent = `${charges}/${maxCharges}`;
     btnFireball.disabled = charges <= 0;
+  };
+
+  const syncCooldownBtn = (btn: HTMLButtonElement, labelEl: HTMLElement, cd: number): void => {
+    const ready = cd <= 0.05;
+    btn.disabled = !ready;
+    labelEl.textContent = ready ? 'READY' : `${cd.toFixed(1)}s`;
+    labelEl.classList.toggle('ready', ready);
   };
 
   const showBanner = (kicker: string, title: string): void => {
@@ -146,6 +200,29 @@ function bootstrap(): void {
     }, 2200);
   };
 
+  const renderBoonCards = (options: readonly BoonDefinition[]): void => {
+    boonCardsContainer.innerHTML = '';
+    options.forEach((boon, idx) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.id = `boon-choice-${idx}`;
+      card.className = 'boon-card';
+      card.style.setProperty('--boon-accent', boon.accent);
+      card.innerHTML = `
+        <span class="boon-top">
+          <span class="boon-tag">${boon.tag}</span>
+          <kbd class="boon-key">${idx + 1}</kbd>
+        </span>
+        <strong class="boon-name">${boon.name}</strong>
+        <span class="boon-desc">${boon.description}</span>
+      `;
+      card.addEventListener('click', () => {
+        engine.pickBoon(idx);
+      });
+      boonCardsContainer.appendChild(card);
+    });
+  };
+
   const handleEvent = (event: EngineEvent): void => {
     if (event.type === 'run_started') {
       runBeatRecord = false;
@@ -157,6 +234,12 @@ function bootstrap(): void {
       if (next) {
         showBanner(`NEW REALM · ${next.difficultyLabel.toUpperCase()} · +2 FIREBALLS`, next.name);
       }
+    } else if (event.type === 'player_damaged') {
+      showBanner('HIT TAKEN', `${event.hp} / ${event.maxHp} HEARTS LEFT`);
+    } else if (event.type === 'shield_broken') {
+      showBanner('ARCANE AEGIS', 'HIT ABSORBED!');
+    } else if (event.type === 'boon_picked') {
+      showBanner(`BOON · ${event.boon.tag}`, event.boon.name);
     } else if (event.type === 'player_hit') {
       if (event.elapsedSec > storedBestTime) {
         storedBestTime = event.elapsedSec;
@@ -177,35 +260,43 @@ function bootstrap(): void {
       perfText.textContent = `${perf.fps} FPS · ${perf.avgFrameWorkMs.toFixed(1)}ms (p95 ${perf.p95FrameWorkMs.toFixed(1)}ms) · Cap ${perf.capacityFps} · ${perf.activeObstacles} obs`;
     }
 
+    const isCreatureMode = snapshot.biome.mode === 'creatures';
     hudTimer.textContent = formatTime(snapshot.elapsedSec);
     hudBestTime.textContent = formatTime(Math.max(storedBestTime, snapshot.bestTimeSec));
     hudBiomeName.textContent = snapshot.biome.name;
-    const isCreatureMode = snapshot.biome.mode === 'creatures';
     hudTierLabel.textContent = isCreatureMode
       ? `${snapshot.biome.difficultyLabel} · 360° Horde`
-      : `${snapshot.biome.difficultyLabel} · T${snapshot.mazeTier}`;
+      : `Minigame · ${snapshot.biome.difficultyLabel} T${snapshot.mazeTier}`;
     hudStageLabel.textContent = `${isCreatureMode ? 'Wave' : 'Stage'} ${snapshot.stageIndex + 1}/${snapshot.biome.stages.length} · ${snapshot.stage.name}`;
+    hudKills.textContent = isCreatureMode ? `SLAIN ${snapshot.kills}` : `CLEARED ${snapshot.wallsCleared}`;
     hudBiomeProgress.style.width = `${Math.round(snapshot.stageProgress * 100)}%`;
 
-    hudFireball.classList.toggle('witchfire', snapshot.player.skin === 'elder_witch');
+    renderHearts(snapshot.player.hp, snapshot.player.maxHp, snapshot.abilities.hasAegisShield);
 
-    if (snapshot.fireballCharges !== lastFireballCharges) {
-      lastFireballCharges = snapshot.fireballCharges;
-      renderFireballPips(snapshot.fireballCharges, snapshot.maxFireballCharges);
-    }
+    hudAbilities.classList.toggle('witchfire', snapshot.player.skin === 'elder_witch');
+    renderFireballPips(snapshot.abilities.fireballCharges, snapshot.abilities.maxFireballCharges);
+    syncCooldownBtn(btnFrostNova, frostStatus, snapshot.abilities.frostNovaCd);
+    syncCooldownBtn(btnDash, dashStatus, snapshot.abilities.dashCd);
+    syncCooldownBtn(btnLightning, lightningStatus, snapshot.abilities.lightningCd);
 
     if (snapshot.phase !== lastRenderedPhase) {
       lastRenderedPhase = snapshot.phase;
-      const inRun = snapshot.phase === 'playing' || snapshot.phase === 'paused';
+      const inRun =
+        snapshot.phase === 'playing' || snapshot.phase === 'paused' || snapshot.phase === 'boon';
 
       hud.classList.toggle('hidden', !inRun);
-      hudFireball.classList.toggle('hidden', !inRun);
+      hudAbilities.classList.toggle('hidden', !inRun);
       overlayTitle.classList.toggle('hidden', snapshot.phase !== 'title');
+      overlayBoon.classList.toggle('hidden', snapshot.phase !== 'boon');
       overlayPause.classList.toggle('hidden', snapshot.phase !== 'paused');
       overlayGameOver.classList.toggle('hidden', snapshot.phase !== 'gameover');
 
       const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
       touchHint.classList.toggle('hidden', !(isTouch && snapshot.phase === 'playing'));
+
+      if (snapshot.phase === 'boon') {
+        renderBoonCards(snapshot.pendingBoons);
+      }
 
       if (snapshot.phase === 'paused') {
         pauseStageDesc.textContent = `${snapshot.biome.name} — ${snapshot.stage.name}`;
@@ -216,8 +307,10 @@ function bootstrap(): void {
         gameoverBiome.textContent = `${snapshot.biome.name} · ${snapshot.stage.name}`;
         statTime.textContent = `${formatTime(snapshot.elapsedSec)}s`;
         statBest.textContent = `${formatTime(Math.max(storedBestTime, snapshot.bestTimeSec))}s`;
+        statTierLabel.textContent = isCreatureMode ? 'Wave Reached' : 'Stage Reached';
         statTier.textContent = `${snapshot.stageIndex + 1} / ${snapshot.biome.stages.length}`;
-        statWalls.textContent = String(snapshot.wallsCleared);
+        statWallsLabel.textContent = isCreatureMode ? 'Monsters Slain' : 'Walls Cleared';
+        statWalls.textContent = String(isCreatureMode ? snapshot.kills : snapshot.wallsCleared);
       }
     }
   };
@@ -229,6 +322,14 @@ function bootstrap(): void {
 
   engine.setBestTime(storedBestTime);
   engine.setAdventurerSkin(selectedSkin);
+  engine.setStartBiome(selectedBiomeIndex, false);
+
+  const syncPlayButtonText = (): void => {
+    const selected = LANDSCAPE_BIOMES[selectedBiomeIndex];
+    if (!selected) return;
+    btnPlay.textContent =
+      selected.mode === 'creatures' ? 'Play Monster Siege' : `Play ${selected.name}`;
+  };
 
   const renderSkinButtons = (): void => {
     skinButtonsContainer.innerHTML = '';
@@ -270,14 +371,16 @@ function bootstrap(): void {
   };
 
   const renderBiomeButtons = (): void => {
+    siegeHeroSlot.innerHTML = '';
     biomeButtonsContainer.innerHTML = '';
+
     LANDSCAPE_BIOMES.forEach((biome, idx) => {
       const firstStage = biome.stages[0]!;
       const isSiege = biome.mode === 'creatures';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = `biome-option-${biome.id}`;
-      btn.className = `biome-option${isSiege ? ' featured-siege' : ''}${idx === selectedBiomeIndex ? ' selected' : ''}`;
+      btn.className = `biome-option${isSiege ? ' featured-siege' : ' minigame-option'}${idx === selectedBiomeIndex ? ' selected' : ''}`;
       btn.style.setProperty('--option-accent', isSiege ? '#ff8a36' : firstStage.palette.uiAccent);
 
       const propSprite = isSiege
@@ -293,8 +396,8 @@ function bootstrap(): void {
       const body = document.createElement('span');
       body.className = 'biome-option-body';
       const metaText = isSiege
-        ? `360° Creature Horde · Goblins → Skeletons → Orcs → Dark Knights → Dragons`
-        : `${biome.difficultyLabel} · ${biome.stages.length} Stages · ${biome.bpm} BPM`;
+        ? `Goblins → Skeletons → Orcs → Dark Knights → Crimson Dragons`
+        : `${biome.difficultyLabel} · ${biome.stages.length} Stages`;
       body.innerHTML = `
         <span class="biome-option-name">${biome.name}</span>
         <span class="biome-option-meta">${metaText}</span>
@@ -305,19 +408,27 @@ function bootstrap(): void {
 
       btn.addEventListener('click', () => {
         selectedBiomeIndex = idx;
-        engine.setStartBiome(selectedBiomeIndex, toggleEndless.checked);
+        const endless = isSiege ? false : toggleEndless.checked;
+        engine.setStartBiome(selectedBiomeIndex, endless);
         renderBiomeButtons();
+        syncPlayButtonText();
       });
 
-      biomeButtonsContainer.appendChild(btn);
+      if (isSiege) {
+        siegeHeroSlot.appendChild(btn);
+      } else {
+        biomeButtonsContainer.appendChild(btn);
+      }
     });
   };
 
   renderSkinButtons();
   renderBiomeButtons();
+  syncPlayButtonText();
 
   toggleEndless.addEventListener('change', () => {
-    engine.setStartBiome(selectedBiomeIndex, toggleEndless.checked);
+    const selected = LANDSCAPE_BIOMES[selectedBiomeIndex];
+    engine.setStartBiome(selectedBiomeIndex, selected?.mode === 'creatures' ? false : toggleEndless.checked);
   });
 
   const syncAiLabel = (): void => {
@@ -327,54 +438,34 @@ function bootstrap(): void {
     btnAi.setAttribute('aria-pressed', String(active));
   };
 
-  btnPlay.addEventListener('click', () => {
-    engine.setAutopilot(false);
+  const launchCurrentSelection = (autopilot: boolean): void => {
+    const selected = LANDSCAPE_BIOMES[selectedBiomeIndex];
+    engine.setAutopilot(autopilot);
     syncAiLabel();
-    engine.setStartBiome(selectedBiomeIndex, toggleEndless.checked);
+    engine.setStartBiome(selectedBiomeIndex, selected?.mode === 'creatures' ? false : toggleEndless.checked);
     engine.setAdventurerSkin(selectedSkin);
     engine.startRun();
-  });
+  };
 
-  btnWatchAi.addEventListener('click', () => {
-    engine.setAutopilot(true);
-    syncAiLabel();
-    engine.setStartBiome(selectedBiomeIndex, toggleEndless.checked);
-    engine.setAdventurerSkin(selectedSkin);
-    engine.startRun();
-  });
+  btnPlay.addEventListener('click', () => launchCurrentSelection(false));
+  btnWatchAi.addEventListener('click', () => launchCurrentSelection(true));
 
   btnAi.addEventListener('click', () => {
     engine.toggleAutopilot();
     syncAiLabel();
   });
 
-  btnRetry.addEventListener('click', () => {
-    engine.startRun();
-  });
+  btnRetry.addEventListener('click', () => engine.startRun());
+  btnResume.addEventListener('click', () => engine.resume());
+  btnRestartPause.addEventListener('click', () => engine.startRun());
+  btnMenuPause.addEventListener('click', () => engine.returnToTitle());
+  btnMenuGameOver.addEventListener('click', () => engine.returnToTitle());
+  btnPause.addEventListener('click', () => engine.togglePause());
 
-  btnResume.addEventListener('click', () => {
-    engine.resume();
-  });
-
-  btnRestartPause.addEventListener('click', () => {
-    engine.startRun();
-  });
-
-  btnMenuPause.addEventListener('click', () => {
-    engine.returnToTitle();
-  });
-
-  btnMenuGameOver.addEventListener('click', () => {
-    engine.returnToTitle();
-  });
-
-  btnPause.addEventListener('click', () => {
-    engine.togglePause();
-  });
-
-  btnFireball.addEventListener('click', () => {
-    engine.castFireball();
-  });
+  btnFireball.addEventListener('click', () => engine.castFireball());
+  btnFrostNova.addEventListener('click', () => engine.castFrostNova());
+  btnDash.addEventListener('click', () => engine.castArcaneDash());
+  btnLightning.addEventListener('click', () => engine.castChainLightning());
 
   const syncMuteLabel = (): void => {
     btnMute.textContent = engine.isMuted() ? 'Sound Off' : 'Sound On';

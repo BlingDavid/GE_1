@@ -15,6 +15,7 @@ export function createDefaultGameConfig(seed?: number): EngineConfig {
     // 240Hz fixed simulation step aligns smoothly with 60Hz, 120Hz, 144Hz, and 240Hz displays
     fixedTimestep: 1 / 240,
     maxSpeedMultiplier: 1.5,
+    maxHp: 3,
     maxFireballCharges: 5,
     biomes: LANDSCAPE_BIOMES,
     seed,

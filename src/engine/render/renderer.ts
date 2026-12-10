@@ -2,9 +2,12 @@ import type {
   AmbientParticleKind,
   BiomePalette,
   CreatureEntity,
+  DashAfterimage,
   EngineConfig,
   FireballElement,
   FireballProjectile,
+  FrostNovaWave,
+  LightningBolt,
   PixelSpriteDefinition,
   RadialDivider,
   SimulationSnapshot,
@@ -330,12 +333,16 @@ export class CanvasRenderer {
       }
       this.sortedCreaturesScratch[j + 1] = cur;
     }
-    for (let i = 0; i < creatureCount; i++) this.drawCreature(ctx, this.sortedCreaturesScratch[i]!);
+    const isChilled = snapshot.abilities.frostSlowSec > 0;
+    for (let i = 0; i < creatureCount; i++) this.drawCreature(ctx, this.sortedCreaturesScratch[i]!, isChilled);
 
+    for (let i = 0; i < snapshot.frostWaves.length; i++) this.drawFrostNova(ctx, snapshot.frostWaves[i]!);
     for (let i = 0; i < snapshot.explosions.length; i++) this.drawWallExplosion(ctx, snapshot.explosions[i]!);
     for (let i = 0; i < snapshot.fireballs.length; i++) this.drawFireball(ctx, snapshot.fireballs[i]!);
+    for (let i = 0; i < snapshot.lightningBolts.length; i++) this.drawLightningBolt(ctx, snapshot.lightningBolts[i]!);
 
     this.drawCircularCentralHub(ctx, snapshot.stage, pal, snapshot.beatPulse);
+    for (let i = 0; i < snapshot.dashGhosts.length; i++) this.drawDashGhost(ctx, snapshot.dashGhosts[i]!, snapshot.player.skin);
     this.drawAdventurer(ctx, snapshot, pal);
     this.drawAmbientParticles(ctx, snapshot.stage.ambientParticle, pal.particleColor, pal.particleAltColor);
 
@@ -516,14 +523,131 @@ export class CanvasRenderer {
     const frameKey: AdventurerFrameKey = !player.alive ? 'hit' : (`run${Math.floor(player.animTime) % 4}` as AdventurerFrameKey);
     const sprite = this.spriteBank.getFrame(frameKey, player.skin);
     const sz = 30;
+    const invulnBlink = player.invulnSec > 0 && Math.floor(this.animClock * 22) % 2 === 0;
 
     ctx.save();
     ctx.translate(Math.cos(player.angle) * orbitR, Math.sin(player.angle) * orbitR);
     ctx.rotate(player.angle + Math.PI * 0.5);
+
+    // Golden Arcane Aegis ward ring when shielded
+    if (snapshot.abilities.hasAegisShield) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 17, 0, TWO_PI);
+      ctx.strokeStyle = '#ffd85c';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 216, 92, 0.16)';
+      ctx.fill();
+    }
+
     ctx.beginPath(); ctx.arc(0, 1, 11.5, 0, TWO_PI); ctx.fillStyle = 'rgba(255, 250, 224, 0.16)'; ctx.fill();
     ctx.fillStyle = 'rgba(12, 10, 18, 0.58)'; ctx.fillRect(-8, sz * 0.34, 16, 4);
+    if (invulnBlink) ctx.globalAlpha = 0.42;
     if (player.facing < 0) ctx.scale(-1, 1);
     ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
+    ctx.restore();
+  }
+
+  private drawDashGhost(ctx: CanvasRenderingContext2D, ghost: DashAfterimage, skin: SimulationSnapshot['player']['skin']): void {
+    const fade = 1 - Math.min(1, ghost.ageSec / ghost.durationSec);
+    const orbitR = this.config.playerOrbitRadius;
+    const sprite = this.spriteBank.getFrame('run1', skin);
+    const sz = 28;
+
+    ctx.save();
+    ctx.translate(Math.cos(ghost.angle) * orbitR, Math.sin(ghost.angle) * orbitR);
+    ctx.rotate(ghost.angle + Math.PI * 0.5);
+    ctx.globalAlpha = fade * 0.48;
+    ctx.beginPath();
+    ctx.arc(0, 0, 13, 0, TWO_PI);
+    ctx.fillStyle = ghost.element === 'green' ? '#63ff91' : '#7ae8ff';
+    ctx.fill();
+    ctx.globalAlpha = fade * 0.65;
+    ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
+    ctx.restore();
+  }
+
+  private drawFrostNova(ctx: CanvasRenderingContext2D, wave: FrostNovaWave): void {
+    const p = Math.min(1, Math.max(0, wave.ageSec / wave.durationSec));
+    const fade = 1 - p;
+    const outerColor = wave.element === 'green' ? '#70ffd4' : '#70e2ff';
+    const coreColor = '#f0fbff';
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, wave.radius, 0, TWO_PI);
+    ctx.strokeStyle = outerColor;
+    ctx.globalAlpha = fade * 0.85;
+    ctx.lineWidth = Math.max(3, 12 * fade);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(4, wave.radius - 6), 0, TWO_PI);
+    ctx.strokeStyle = coreColor;
+    ctx.globalAlpha = fade * 0.65;
+    ctx.lineWidth = Math.max(1.5, 4 * fade);
+    ctx.stroke();
+
+    // 12 crisp ice crystal shards riding the frost wave rim
+    ctx.fillStyle = coreColor;
+    ctx.globalAlpha = fade * 0.9;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * TWO_PI + p * 0.45;
+      const sx = Math.cos(a) * wave.radius;
+      const sy = Math.sin(a) * wave.radius;
+      const sz = Math.max(3, 7 * fade);
+      ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+    }
+    ctx.restore();
+  }
+
+  private drawLightningBolt(ctx: CanvasRenderingContext2D, bolt: LightningBolt): void {
+    if (bolt.points.length < 2) return;
+    const fade = 1 - Math.min(1, bolt.ageSec / bolt.durationSec);
+    const outerColor = bolt.element === 'green' ? '#52ff7d' : '#ffe35c';
+    const midColor = bolt.element === 'green' ? '#c8ff96' : '#85e8ff';
+
+    ctx.save();
+    ctx.lineCap = 'square';
+    ctx.lineJoin = 'miter';
+
+    const drawJaggedPath = (lw: number, color: string, alpha: number): void => {
+      ctx.beginPath();
+      ctx.moveTo(bolt.points[0]!.x, bolt.points[0]!.y);
+      for (let i = 1; i < bolt.points.length; i++) {
+        const a = bolt.points[i - 1]!;
+        const b = bolt.points[i]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const nx = -dy / len;
+        const ny = dx / len;
+        const steps = 4;
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          const jitter = Math.sin(bolt.id * 13 + i * 7 + s * 19 + Math.floor(bolt.ageSec * 40)) * 9;
+          ctx.lineTo(a.x + dx * t + nx * jitter, a.y + dy * t + ny * jitter);
+        }
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lw;
+      ctx.globalAlpha = alpha;
+      ctx.stroke();
+    };
+
+    drawJaggedPath(9 * fade, outerColor, fade * 0.55);
+    drawJaggedPath(4.5 * fade, midColor, fade * 0.9);
+    drawJaggedPath(2 * fade, '#ffffff', fade);
+
+    // Bright electric node bursts on each chained monster position
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = fade;
+    for (let i = 1; i < bolt.points.length; i++) {
+      const pt = bolt.points[i]!;
+      const sz = Math.max(4, 12 * fade);
+      ctx.fillRect(pt.x - sz * 0.5, pt.y - sz * 0.5, sz, sz);
+    }
     ctx.restore();
   }
 
@@ -551,11 +675,11 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawCreature(ctx: CanvasRenderingContext2D, creature: CreatureEntity): void {
+  private drawCreature(ctx: CanvasRenderingContext2D, creature: CreatureEntity, isChilled: boolean): void {
     const r = creature.distance;
     if (r > this.config.spawnRadius * 1.04 || r < this.config.coreRadius * 0.48) return;
 
-    const animSpeed = creature.kind === 'shadow_bat' ? 9 : creature.kind === 'dragon' ? 5.5 : 6.5;
+    const animSpeed = (creature.kind === 'shadow_bat' ? 9 : creature.kind === 'dragon' ? 5.5 : 6.5) * (isChilled ? 0.55 : 1);
     const frameIdx = (Math.floor(creature.animTime * animSpeed) % 2) as 0 | 1;
     const sprite = this.creatureSprites.getFrame(creature.kind, frameIdx);
     const sz = creature.renderSize;
@@ -568,8 +692,13 @@ export class CanvasRenderer {
     // Rotate so the creature's front/head/weapons face INWARD toward the center wizard
     ctx.rotate(creature.angle + Math.PI * 0.5);
 
-    // Subtle menacing aura under elite creatures (Crimson Dragons & Dark Knights)
-    if (creature.kind === 'dragon') {
+    // Chilled frost ring or elite menacing aura
+    if (isChilled) {
+      ctx.beginPath();
+      ctx.arc(0, 1, sz * 0.42, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(112, 226, 255, 0.28)';
+      ctx.fill();
+    } else if (creature.kind === 'dragon') {
       ctx.beginPath();
       ctx.arc(0, 2, sz * 0.42, 0, TWO_PI);
       ctx.fillStyle = 'rgba(255, 102, 42, 0.24)';

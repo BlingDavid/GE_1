@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta
       name="description"
-      content="GE_1 — 144fps+ 16-bit medieval circular pixel-art endless maze adventure built on a custom TypeScript game engine."
+      content="GE_1 Wildward — 144fps+ 32-bit medieval 360-degree action roguelike where you dodge and battle monster hordes with arcane spells, 3 hearts, and wave boons."
     />
-    <title>GE_1 — Wildward Chronicles</title>
+    <title>GE_1 — Wildward: Monster Siege</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -23,10 +23,13 @@
       <header id="hud" class="hud hidden" aria-live="off">
         <div class="hud-group hud-left">
           <div class="hud-biome">
-            <span id="hud-biome-name" class="hud-biome-name">Emerald Kingdom</span>
-            <span id="hud-tier-label" class="hud-tier">Tier 1</span>
+            <span id="hud-biome-name" class="hud-biome-name">Monster Siege</span>
+            <span id="hud-tier-label" class="hud-tier">Siege · 360° Horde</span>
           </div>
-          <div id="hud-stage-label" class="hud-stage">Stage 1/5 · Cottage Village</div>
+          <div class="hud-stage-row">
+            <span id="hud-stage-label" class="hud-stage">Wave 1/5 · Goblin Raid</span>
+            <span id="hud-kills" class="hud-kills">SLAIN 0</span>
+          </div>
           <div class="biome-progress-track" aria-hidden="true">
             <div id="hud-biome-progress" class="biome-progress-fill"></div>
           </div>
@@ -34,6 +37,7 @@
 
         <div class="hud-group hud-center">
           <div id="hud-timer" class="hud-timer">00.00</div>
+          <div id="hud-hearts" class="hud-hearts" aria-label="Player Hearts"></div>
           <div class="hud-best">BEST <span id="hud-best-time">00.00</span></div>
         </div>
 
@@ -50,13 +54,41 @@
         </div>
       </header>
 
-      <!-- Fireball Ability HUD (5 Charges — Space / Up / W or Click) -->
-      <div id="hud-fireball" class="fireball-hud hidden" aria-label="Fireball Ability Charges">
-        <button id="btn-fireball" class="fireball-btn" type="button" title="Cast Fireball (Space / ↑ / W)">
-          <span class="fireball-label">FIREBALL</span>
-          <span id="fireball-pips" class="fireball-pips" aria-hidden="true"></span>
-          <span id="fireball-count" class="fireball-count">5/5</span>
-          <kbd class="fireball-key">SPACE / ↑</kbd>
+      <!-- 4-Spell Roguelike Action Bar (Space/1, Q/2, E/3, R/4 or Click) -->
+      <div id="hud-fireball" class="ability-bar hidden" aria-label="Spellbook Action Bar">
+        <button id="btn-fireball" class="spell-btn spell-fire" type="button" title="Fireball (Space / W / ↑ / 1)">
+          <span class="spell-top">
+            <span class="spell-name">FIREBALL</span>
+            <kbd class="spell-key">SPC</kbd>
+          </span>
+          <span class="spell-bottom">
+            <span id="fireball-pips" class="fireball-pips" aria-hidden="true"></span>
+            <span id="fireball-count" class="fireball-count">5/5</span>
+          </span>
+        </button>
+
+        <button id="btn-frost-nova" class="spell-btn spell-frost" type="button" title="Frost Nova — Shatter close monsters & chill all foes (Q / 2)">
+          <span class="spell-top">
+            <span class="spell-name">FROST NOVA</span>
+            <kbd class="spell-key">Q</kbd>
+          </span>
+          <span id="frost-status" class="spell-status ready">READY</span>
+        </button>
+
+        <button id="btn-dash" class="spell-btn spell-dash" type="button" title="Arcane Dash — Phase-blink & slash through monsters (E / Shift / 3)">
+          <span class="spell-top">
+            <span class="spell-name">DASH</span>
+            <kbd class="spell-key">E</kbd>
+          </span>
+          <span id="dash-status" class="spell-status ready">READY</span>
+        </button>
+
+        <button id="btn-lightning" class="spell-btn spell-storm" type="button" title="Chain Lightning — Auto-chain bolts across 4+ monsters (R / 4)">
+          <span class="spell-top">
+            <span class="spell-name">LIGHTNING</span>
+            <kbd class="spell-key">R</kbd>
+          </span>
+          <span id="lightning-status" class="spell-status ready">READY</span>
         </button>
       </div>
 
@@ -65,19 +97,19 @@
         <span id="perf-text">144 FPS · 0.5ms</span>
       </aside>
 
-      <!-- Mid-Run Stage / Landscape Shift Banner -->
+      <!-- Mid-Run Wave / Stage Shift Banner -->
       <div id="biome-toast" class="biome-toast hidden" role="status" aria-live="polite">
-        <span id="biome-toast-kicker" class="biome-toast-kicker">STAGE 2</span>
-        <strong id="biome-toast-title" class="biome-toast-title">Royal Keep</strong>
+        <span id="biome-toast-kicker" class="biome-toast-kicker">WAVE 2</span>
+        <strong id="biome-toast-title" class="biome-toast-title">Skeleton Horde</strong>
       </div>
 
-      <!-- Title Overlay -->
+      <!-- Title Overlay: Monster Siege Main Game + Wall Maze Minigame -->
       <section id="overlay-title" class="overlay-card" aria-label="Start Menu">
         <div class="title-header">
-          <p class="engine-mark">GE_1 · 32-BIT CIRCULAR ENGINE</p>
+          <p class="engine-mark">GE_1 · 32-BIT ACTION ROGUELIKE</p>
           <h1>WILDWARD</h1>
           <p class="subtitle">
-            Guide the Master Wizard or Elder Witch across whirling circular medieval realms — blasting through castle walls and dark forests as the maze intensifies.
+            Battle 360° medieval monster hordes with <strong>3 Hearts</strong>, <strong>4 Arcane Spells</strong>, and roguelike <strong>Wave Boons</strong> — from Goblins &amp; Skeletons to Dark Knights &amp; Crimson Dragons.
           </p>
         </div>
 
@@ -88,48 +120,66 @@
           <div id="skin-buttons" class="skin-grid"></div>
         </div>
 
-        <div class="mode-selector" role="group" aria-label="Landscape Selection">
+        <div class="mode-selector" role="group" aria-label="Main Game Mode">
           <div class="selector-row">
-            <span class="selector-label">Medieval Realm &amp; Difficulty</span>
+            <span class="selector-label">Main Mode · Monster Siege</span>
+            <span class="selector-pill">3 Hearts · 4 Spells · Boons</span>
+          </div>
+          <div id="siege-hero-slot" class="siege-hero-slot"></div>
+        </div>
+
+        <div class="actions-row">
+          <button id="btn-play" class="btn-primary" type="button">Play Monster Siege</button>
+          <button id="btn-watch-ai" class="btn-secondary" type="button">Watch AI Run</button>
+        </div>
+
+        <div class="mode-selector minigame-section" role="group" aria-label="Wall Maze Minigame">
+          <div class="selector-row">
+            <span class="selector-label minigame-label">Bonus Minigame · Wall Maze Realms</span>
             <label class="endless-toggle" for="toggle-endless">
               <input id="toggle-endless" type="checkbox" checked />
               <span>Endless Odyssey</span>
             </label>
           </div>
-          <div id="biome-buttons" class="biome-grid"></div>
-        </div>
-
-        <div class="actions-row">
-          <button id="btn-play" class="btn-primary" type="button">Begin Journey</button>
-          <button id="btn-watch-ai" class="btn-secondary" type="button">Watch AI Run</button>
+          <div id="biome-buttons" class="biome-grid minigame-grid"></div>
         </div>
 
         <div class="controls-strip" aria-label="Controls">
-          <span><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd> Steer</span>
-          <span><kbd>Space</kbd> / <kbd>↑</kbd> / <kbd>W</kbd> Fireball (5)</span>
-          <span><kbd>B</kbd> AI Bot</span>
-          <span><kbd>P</kbd> Pause</span>
-          <span><kbd>M</kbd> Mute</span>
-          <span><kbd>F</kbd> Perf HUD</span>
+          <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Steer</span>
+          <span><kbd>Space</kbd> Fireball</span>
+          <span><kbd>Q</kbd> Frost Nova</span>
+          <span><kbd>E</kbd> Dash</span>
+          <span><kbd>R</kbd> Lightning</span>
+          <span><kbd>B</kbd> AI · <kbd>P</kbd> Pause</span>
         </div>
+      </section>
+
+      <!-- Roguelike Wave Boon Draft Overlay -->
+      <section id="overlay-boon" class="overlay-card overlay-boon hidden" aria-label="Choose an Arcane Boon">
+        <div class="boon-header">
+          <p class="engine-mark">WAVE SURVIVED · ROGUELIKE UPGRADE</p>
+          <h2>Choose an Arcane Boon</h2>
+          <p class="subtitle">Pick one upgrade with a click or keys <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> before the next monster wave strikes.</p>
+        </div>
+        <div id="boon-cards" class="boon-grid"></div>
       </section>
 
       <!-- Pause Overlay -->
       <section id="overlay-pause" class="overlay-card overlay-compact hidden" aria-label="Paused">
         <h2>Paused</h2>
-        <p id="pause-stage-desc" class="subtitle">Take a breath before the maze accelerates.</p>
+        <p id="pause-stage-desc" class="subtitle">Catch your breath before the horde closes in.</p>
         <div class="actions-stack">
           <button id="btn-resume" class="btn-primary" type="button">Resume</button>
-          <button id="btn-restart-pause" class="btn-secondary" type="button">Restart Journey</button>
-          <button id="btn-menu-pause" class="btn-ghost" type="button">Change Realm</button>
+          <button id="btn-restart-pause" class="btn-secondary" type="button">Restart Run</button>
+          <button id="btn-menu-pause" class="btn-ghost" type="button">Main Menu</button>
         </div>
       </section>
 
       <!-- Game Over Overlay -->
       <section id="overlay-gameover" class="overlay-card overlay-compact hidden" aria-label="Run Complete">
         <p id="gameover-record" class="record-banner hidden">NEW PERSONAL BEST</p>
-        <h2>Journey Ended</h2>
-        <p id="gameover-biome" class="subtitle">Emerald Kingdom — Cottage Village</p>
+        <h2>Spellcaster Fallen</h2>
+        <p id="gameover-biome" class="subtitle">Monster Siege — Goblin Raid</p>
 
         <dl class="stats-grid">
           <div class="stat-item">
@@ -141,18 +191,18 @@
             <dd id="stat-best" class="mono">00.00s</dd>
           </div>
           <div class="stat-item">
-            <dt>Stage Reached</dt>
+            <dt id="stat-tier-label">Wave Reached</dt>
             <dd id="stat-tier" class="mono">1 / 5</dd>
           </div>
           <div class="stat-item">
-            <dt>Walls Cleared</dt>
+            <dt id="stat-walls-label">Monsters Slain</dt>
             <dd id="stat-walls" class="mono">0</dd>
           </div>
         </dl>
 
         <div class="actions-stack">
-          <button id="btn-retry" class="btn-primary" type="button">Ride Again (Space)</button>
-          <button id="btn-menu-gameover" class="btn-ghost" type="button">Change Realm</button>
+          <button id="btn-retry" class="btn-primary" type="button">Fight Again (Space)</button>
+          <button id="btn-menu-gameover" class="btn-ghost" type="button">Main Menu</button>
         </div>
       </section>
 

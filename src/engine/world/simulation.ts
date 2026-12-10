@@ -1,12 +1,19 @@
 import type {
+  AbilityState,
   AdventurerSkin,
   BiomeDefinition,
+  BoonDefinition,
+  BoonId,
   CreatureEntity,
+  DashAfterimage,
   EngineConfig,
   EngineEvent,
+  FireballElement,
   FireballProjectile,
+  FrostNovaWave,
   GamePhase,
   InputState,
+  LightningBolt,
   MazeTier,
   PlayerState,
   RadialDivider,
@@ -27,17 +34,33 @@ import {
 } from '../math/polar';
 import { CreatureWaveDirector } from '../maze/creatures';
 import { MazeDirector, resolveEffectiveMazeTier } from '../maze/generator';
+import { ROGUELIKE_BOONS } from '../../game/boons';
 
 export type EngineEventListener = (event: EngineEvent) => void;
 
 const DEFAULT_TRAIL_LENGTH = 10;
 const STAGE_CROSSFADE_SEC = 2.2;
+const DEFAULT_MAX_HP = 3;
+const MAX_HP_CAP = 5;
+const HIT_INVULN_SEC = 1.35;
+const SHIELD_INVULN_SEC = 0.95;
 const DEFAULT_MAX_FIREBALL_CHARGES = 5;
 const FIREBALL_COOLDOWN_SEC = 0.16;
 const FIREBALL_SPEED = 560;
 const FIREBALL_RADIUS = 11;
 const FIREBALL_ANGULAR_HALF_WIDTH = 0.085;
 const WALL_EXPLOSION_DURATION_SEC = 0.52;
+const FROST_NOVA_BASE_CD = 5.5;
+const FROST_NOVA_DURATION_SEC = 0.52;
+const FROST_SLOW_BASE_SEC = 3.0;
+const DASH_BASE_CD = 3.5;
+const DASH_ANGLE_STEP = 1.25;
+const DASH_INVULN_SEC = 0.42;
+const DASH_GHOST_DURATION_SEC = 0.38;
+const LIGHTNING_BASE_CD = 7.0;
+const LIGHTNING_DURATION_SEC = 0.34;
+const KILLS_PER_FIREBALL_CHARGE = 6;
+const ENDLESS_SIEGE_BOON_INTERVAL_SEC = 22;
 
 function validateConfig(config: EngineConfig): void {
   if (!config.biomes || config.biomes.length === 0) {
@@ -78,6 +101,7 @@ export class GameSimulation {
 
   private phase: GamePhase = 'title';
   private endlessMode = true;
+  private autoPickBoons = false;
   private startBiomeIndex = 0;
   private biomeIndex = 0;
   private stageIndex = 0;
@@ -89,6 +113,9 @@ export class GameSimulation {
   private landscapeElapsedSec = 0;
   private bestTimeSec = 0;
   private wallsCleared = 0;
+  private kills = 0;
+  private killStreakForCharge = 0;
+  private nextEndlessBoonSec = 68;
   private mazeTier: MazeTier = 1;
 
   private worldAngle = 0;
@@ -106,9 +133,27 @@ export class GameSimulation {
   private nextEntityId = 1;
   private spawnFrontier = 0;
   private selectedSkin: AdventurerSkin = 'master_wizard';
-  private readonly maxFireballCharges: number;
+
+  private readonly baseMaxHp: number;
+  private readonly baseMaxFireballCharges: number;
+  private maxFireballCharges: number;
   private fireballCharges: number;
   private fireballCooldownSec = 0;
+  private frostNovaCd = 0;
+  private frostNovaMaxCd = FROST_NOVA_BASE_CD;
+  private dashCd = 0;
+  private dashMaxCd = DASH_BASE_CD;
+  private lightningCd = 0;
+  private lightningMaxCd = LIGHTNING_BASE_CD;
+  private frostSlowSec = 0;
+  private hasAegisShield = false;
+
+  // Roguelike Boon upgrade modifiers (reset each run)
+  private fireballSplashScale = 1;
+  private playerSpeedMultiplier = 1;
+  private frostRadiusBonus = 0;
+  private frostDurationBonus = 0;
+  private lightningMaxTargets = 4;
 
   private player: PlayerState = {
     angle: Math.PI / 6,
@@ -116,8 +161,25 @@ export class GameSimulation {
     facing: 1,
     animTime: 0,
     alive: true,
+    hp: DEFAULT_MAX_HP,
+    maxHp: DEFAULT_MAX_HP,
+    invulnSec: 0,
     skin: 'master_wizard',
     trail: Array.from({ length: DEFAULT_TRAIL_LENGTH }, () => Math.PI / 6),
+  };
+
+  private readonly abilitiesView: AbilityState = {
+    fireballCharges: DEFAULT_MAX_FIREBALL_CHARGES,
+    maxFireballCharges: DEFAULT_MAX_FIREBALL_CHARGES,
+    frostNovaCd: 0,
+    frostNovaMaxCd: FROST_NOVA_BASE_CD,
+    dashCd: 0,
+    dashMaxCd: DASH_BASE_CD,
+    lightningCd: 0,
+    lightningMaxCd: LIGHTNING_BASE_CD,
+    frostSlowSec: 0,
+    killStreakForCharge: 0,
+    hasAegisShield: false,
   };
 
   private walls: WallSegment[] = [];
@@ -125,6 +187,11 @@ export class GameSimulation {
   private creatures: CreatureEntity[] = [];
   private fireballs: FireballProjectile[] = [];
   private explosions: WallExplosion[] = [];
+  private frostWaves: FrostNovaWave[] = [];
+  private lightningBolts: LightningBolt[] = [];
+  private dashGhosts: DashAfterimage[] = [];
+  private pendingBoons: BoonDefinition[] = [];
+  private activeBoons: BoonId[] = [];
 
   /** Reusable snapshot container to prevent per-frame object allocations at 144fps+ */
   private readonly reusableSnapshot: SimulationSnapshot;
@@ -132,8 +199,12 @@ export class GameSimulation {
   constructor(config: EngineConfig) {
     validateConfig(config);
     this.config = config;
-    this.maxFireballCharges = Math.max(0, Math.floor(config.maxFireballCharges ?? DEFAULT_MAX_FIREBALL_CHARGES));
+    this.baseMaxHp = Math.max(1, Math.floor(config.maxHp ?? DEFAULT_MAX_HP));
+    this.baseMaxFireballCharges = Math.max(0, Math.floor(config.maxFireballCharges ?? DEFAULT_MAX_FIREBALL_CHARGES));
+    this.maxFireballCharges = this.baseMaxFireballCharges;
     this.fireballCharges = this.maxFireballCharges;
+    this.player.hp = this.baseMaxHp;
+    this.player.maxHp = this.baseMaxHp;
     this.seed = config.seed ?? 1337;
     this.rng = new SeededRandom(this.seed);
     this.mazeDirector = new MazeDirector({
@@ -157,8 +228,10 @@ export class GameSimulation {
       landscapeElapsedSec: 0,
       bestTimeSec: 0,
       wallsCleared: 0,
+      kills: 0,
       fireballCharges: this.fireballCharges,
       maxFireballCharges: this.maxFireballCharges,
+      abilities: this.abilitiesView,
       mazeTier: 1,
       biomeIndex: 0,
       biome: initialBiome,
@@ -180,11 +253,20 @@ export class GameSimulation {
       creatures: this.creatures,
       fireballs: this.fireballs,
       explosions: this.explosions,
+      frostWaves: this.frostWaves,
+      lightningBolts: this.lightningBolts,
+      dashGhosts: this.dashGhosts,
+      pendingBoons: this.pendingBoons,
+      activeBoons: this.activeBoons,
       endlessMode: true,
       seed: this.seed,
     };
 
     this.syncBiomeDynamics();
+  }
+
+  public setAutoPickBoons(enabled: boolean): void {
+    this.autoPickBoons = enabled;
   }
 
   public onEvent(listener: EngineEventListener): () => void {
@@ -237,6 +319,10 @@ export class GameSimulation {
     return biome.stages[clampedIdx] as StageDefinition;
   }
 
+  private getElement(): FireballElement {
+    return this.player.skin === 'elder_witch' ? 'green' : 'red';
+  }
+
   public startRun(seed?: number): void {
     this.seed = seed ?? (this.config.seed ?? Math.floor(Date.now() % 2147483647));
     this.rng = new SeededRandom(this.seed);
@@ -245,6 +331,9 @@ export class GameSimulation {
     this.elapsedSec = 0;
     this.landscapeElapsedSec = 0;
     this.wallsCleared = 0;
+    this.kills = 0;
+    this.killStreakForCharge = 0;
+    this.nextEndlessBoonSec = 68;
 
     const biome = this.getCurrentBiome();
     const stage = this.getCurrentStage();
@@ -266,8 +355,29 @@ export class GameSimulation {
     this.creatures.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
+    this.frostWaves.length = 0;
+    this.lightningBolts.length = 0;
+    this.dashGhosts.length = 0;
+    this.pendingBoons.length = 0;
+    this.activeBoons.length = 0;
+
+    // Reset roguelike modifiers & abilities
+    this.maxFireballCharges = this.baseMaxFireballCharges;
     this.fireballCharges = this.maxFireballCharges;
     this.fireballCooldownSec = 0;
+    this.frostNovaMaxCd = FROST_NOVA_BASE_CD;
+    this.frostNovaCd = 0;
+    this.dashMaxCd = DASH_BASE_CD;
+    this.dashCd = 0;
+    this.lightningMaxCd = LIGHTNING_BASE_CD;
+    this.lightningCd = 0;
+    this.frostSlowSec = 0;
+    this.hasAegisShield = false;
+    this.fireballSplashScale = 1;
+    this.playerSpeedMultiplier = 1;
+    this.frostRadiusBonus = 0;
+    this.frostDurationBonus = 0;
+    this.lightningMaxTargets = 4;
     this.nextEntityId = 1;
 
     const initialAngle = getSectorArc(0, biome.sectors).center;
@@ -276,6 +386,9 @@ export class GameSimulation {
     this.player.facing = 1;
     this.player.animTime = 0;
     this.player.alive = true;
+    this.player.hp = this.baseMaxHp;
+    this.player.maxHp = this.baseMaxHp;
+    this.player.invulnSec = 0;
     this.player.skin = this.selectedSkin;
     for (let i = 0; i < DEFAULT_TRAIL_LENGTH; i++) {
       this.player.trail[i] = initialAngle;
@@ -293,10 +406,19 @@ export class GameSimulation {
     this.emit({ type: 'run_started', biomeId: biome.id, stageId: stage.id, seed: this.seed });
   }
 
+  private recordKill(): void {
+    this.kills++;
+    this.killStreakForCharge++;
+    if (this.killStreakForCharge >= KILLS_PER_FIREBALL_CHARGE) {
+      this.killStreakForCharge = 0;
+      if (this.fireballCharges < this.maxFireballCharges) {
+        this.fireballCharges++;
+      }
+    }
+  }
+
   /**
-   * Fires a wizard fireball straight outward from the wizard's current angle,
-   * destroying the incoming wall or creature ahead in flames so the wizard can pass through.
-   * Returns true if a charge was consumed and a fireball was cast.
+   * Spell 1 — Fireball (Space / Up / W / 1): fires outward and explodes on walls or creatures.
    */
   public castFireball(): boolean {
     if (this.phase !== 'playing' || !this.player.alive) {
@@ -316,12 +438,361 @@ export class GameSimulation {
       speed: FIREBALL_SPEED,
       radius: FIREBALL_RADIUS,
       angularHalfWidth: FIREBALL_ANGULAR_HALF_WIDTH,
-      element: this.player.skin === 'elder_witch' ? 'green' : 'red',
+      element: this.getElement(),
       ageSec: 0,
     });
 
     this.emit({ type: 'fireball_cast', remainingCharges: this.fireballCharges });
     return true;
+  }
+
+  /**
+   * Spell 2 — Frost Nova (Q / 2): expanding 360° frost shockwave that shatters close monsters
+   * and chills all remaining monsters (-55% speed) or walls (-35% speed).
+   */
+  public castFrostNova(): boolean {
+    if (this.phase !== 'playing' || !this.player.alive || this.frostNovaCd > 0) {
+      return false;
+    }
+
+    this.frostNovaCd = this.frostNovaMaxCd;
+    const slowDuration = FROST_SLOW_BASE_SEC + this.frostDurationBonus;
+    this.frostSlowSec = Math.max(this.frostSlowSec, slowDuration);
+
+    const shatterRadius = 172 + this.frostRadiusBonus;
+    const element = this.getElement();
+    let shatteredCount = 0;
+
+    let writeC = 0;
+    for (let i = 0; i < this.creatures.length; i++) {
+      const c = this.creatures[i]!;
+      if (c.distance <= shatterRadius) {
+        shatteredCount++;
+        this.wallsCleared++;
+        this.recordKill();
+        this.explosions.push({
+          id: this.nextEntityId++,
+          sector: 0,
+          sectorCount: 8,
+          innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+          outerDistance: c.distance + c.radialHalfSize,
+          centerAngle: c.angle,
+          element,
+          ageSec: 0,
+          durationSec: WALL_EXPLOSION_DURATION_SEC,
+        });
+      } else {
+        this.creatures[writeC++] = c;
+      }
+    }
+    this.creatures.length = writeC;
+
+    this.frostWaves.push({
+      id: this.nextEntityId++,
+      radius: this.config.playerOrbitRadius,
+      maxRadius: Math.min(this.config.spawnRadius * 0.92, shatterRadius + 95),
+      ageSec: 0,
+      durationSec: FROST_NOVA_DURATION_SEC,
+      element,
+    });
+
+    this.screenShake = Math.max(this.screenShake, 0.28);
+    this.emit({ type: 'frost_nova_cast', shatteredCount });
+    return true;
+  }
+
+  /**
+   * Spell 3 — Arcane Dash (E / Shift / 3): instant phase-blink around the circular orbit with
+   * brief invulnerability, leaving spectral afterimages and obliterating nearby monsters in path.
+   */
+  public castArcaneDash(dirOverride?: -1 | 1): boolean {
+    if (this.phase !== 'playing' || !this.player.alive || this.dashCd > 0) {
+      return false;
+    }
+
+    this.dashCd = this.dashMaxCd;
+    const dir: -1 | 1 = dirOverride ?? (this.player.moveDir !== 0 ? this.player.moveDir : this.player.facing);
+    const startAngle = this.player.angle;
+    const endAngle = normalizeAngle(startAngle + dir * DASH_ANGLE_STEP);
+    const element = this.getElement();
+
+    for (let g = 0; g < 4; g++) {
+      const frac = g / 4;
+      this.dashGhosts.push({
+        id: this.nextEntityId++,
+        angle: normalizeAngle(startAngle + dir * DASH_ANGLE_STEP * frac),
+        ageSec: 0,
+        durationSec: DASH_GHOST_DURATION_SEC * (0.7 + frac * 0.35),
+        element,
+      });
+    }
+
+    // Slay any creature caught along the blink arc near the wizard's orbit
+    const blinkBandInner = this.config.playerOrbitRadius - 30;
+    const blinkBandOuter = this.config.playerOrbitRadius + 46;
+    let slainCount = 0;
+    let writeC = 0;
+    for (let i = 0; i < this.creatures.length; i++) {
+      const c = this.creatures[i]!;
+      let hitByDash = false;
+      if (c.distance >= blinkBandInner && c.distance <= blinkBandOuter) {
+        const distFromStart =
+          dir === 1 ? normalizeAngle(c.angle - startAngle) : normalizeAngle(startAngle - c.angle);
+        if (distFromStart <= DASH_ANGLE_STEP + c.angularHalfWidth + 0.14) {
+          hitByDash = true;
+        }
+      }
+      if (hitByDash) {
+        slainCount++;
+        this.wallsCleared++;
+        this.recordKill();
+        this.explosions.push({
+          id: this.nextEntityId++,
+          sector: 0,
+          sectorCount: 8,
+          innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+          outerDistance: c.distance + c.radialHalfSize,
+          centerAngle: c.angle,
+          element,
+          ageSec: 0,
+          durationSec: WALL_EXPLOSION_DURATION_SEC,
+        });
+      } else {
+        this.creatures[writeC++] = c;
+      }
+    }
+    this.creatures.length = writeC;
+
+    this.player.angle = endAngle;
+    this.player.facing = dir;
+    this.player.invulnSec = Math.max(this.player.invulnSec, DASH_INVULN_SEC);
+    this.pushTrailInPlace(endAngle);
+
+    this.emit({ type: 'dash_cast', slainCount });
+    return true;
+  }
+
+  /**
+   * Spell 4 — Chain Lightning (R / 4): locks onto the nearest threatening creature and chains
+   * across up to 4+ nearby monsters in jagged electric arcs (or zaps the nearest wall in Maze mode).
+   */
+  public castChainLightning(): boolean {
+    if (this.phase !== 'playing' || !this.player.alive || this.lightningCd > 0) {
+      return false;
+    }
+
+    const element = this.getElement();
+    const orbitR = this.config.playerOrbitRadius;
+    const playerX = Math.cos(this.player.angle) * orbitR;
+    const playerY = Math.sin(this.player.angle) * orbitR;
+
+    if (this.creatures.length > 0) {
+      // Find closest threatening creature inside the arena horizon
+      let firstIdx = -1;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < this.creatures.length; i++) {
+        const c = this.creatures[i]!;
+        if (c.distance > this.config.spawnRadius * 0.98) continue;
+        if (c.distance < bestDist) {
+          bestDist = c.distance;
+          firstIdx = i;
+        }
+      }
+
+      if (firstIdx < 0) {
+        return false;
+      }
+
+      this.lightningCd = this.lightningMaxCd;
+      const hitIndices = new Set<number>([firstIdx]);
+      const points: { x: number; y: number }[] = [{ x: playerX, y: playerY }];
+
+      let cur = this.creatures[firstIdx]!;
+      let curX = Math.cos(cur.angle) * cur.distance;
+      let curY = Math.sin(cur.angle) * cur.distance;
+      points.push({ x: curX, y: curY });
+
+      // Greedily chain to nearby monsters within 165 world units
+      const chainRangeSq = 165 * 165;
+      while (hitIndices.size < this.lightningMaxTargets) {
+        let nextIdx = -1;
+        let minSq = chainRangeSq;
+        for (let i = 0; i < this.creatures.length; i++) {
+          if (hitIndices.has(i)) continue;
+          const cand = this.creatures[i]!;
+          if (cand.distance > this.config.spawnRadius * 0.98) continue;
+          const cx = Math.cos(cand.angle) * cand.distance;
+          const cy = Math.sin(cand.angle) * cand.distance;
+          const dSq = (cx - curX) * (cx - curX) + (cy - curY) * (cy - curY);
+          if (dSq < minSq) {
+            minSq = dSq;
+            nextIdx = i;
+          }
+        }
+        if (nextIdx < 0) break;
+        hitIndices.add(nextIdx);
+        cur = this.creatures[nextIdx]!;
+        curX = Math.cos(cur.angle) * cur.distance;
+        curY = Math.sin(cur.angle) * cur.distance;
+        points.push({ x: curX, y: curY });
+      }
+
+      let writeC = 0;
+      for (let i = 0; i < this.creatures.length; i++) {
+        const c = this.creatures[i]!;
+        if (hitIndices.has(i)) {
+          this.wallsCleared++;
+          this.recordKill();
+          this.explosions.push({
+            id: this.nextEntityId++,
+            sector: 0,
+            sectorCount: 8,
+            innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+            outerDistance: c.distance + c.radialHalfSize,
+            centerAngle: c.angle,
+            element,
+            ageSec: 0,
+            durationSec: WALL_EXPLOSION_DURATION_SEC,
+          });
+        } else {
+          this.creatures[writeC++] = c;
+        }
+      }
+      this.creatures.length = writeC;
+
+      this.lightningBolts.push({
+        id: this.nextEntityId++,
+        points,
+        ageSec: 0,
+        durationSec: LIGHTNING_DURATION_SEC,
+        element,
+      });
+      this.screenShake = Math.max(this.screenShake, 0.34);
+      this.emit({ type: 'lightning_cast', chainedCount: hitIndices.size });
+      return true;
+    }
+
+    // Wall Maze minigame fallback: shatter up to 2 closest incoming walls
+    let hitWallIdx = -1;
+    let bestWallDist = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < this.walls.length; i++) {
+      const w = this.walls[i]!;
+      if (w.distance > this.config.spawnRadius * 0.96 || w.distance + w.thickness < orbitR) continue;
+      if (w.distance < bestWallDist) {
+        bestWallDist = w.distance;
+        hitWallIdx = i;
+      }
+    }
+    if (hitWallIdx < 0) return false;
+
+    this.lightningCd = this.lightningMaxCd;
+    const destroyed = this.walls.splice(hitWallIdx, 1)[0]!;
+    this.wallsCleared++;
+    const arcCenter = getSectorArc(destroyed.sector, destroyed.sectorCount).center;
+    const wx = Math.cos(arcCenter) * (destroyed.distance + destroyed.thickness * 0.5);
+    const wy = Math.sin(arcCenter) * (destroyed.distance + destroyed.thickness * 0.5);
+    this.lightningBolts.push({
+      id: this.nextEntityId++,
+      points: [{ x: playerX, y: playerY }, { x: wx, y: wy }],
+      ageSec: 0,
+      durationSec: LIGHTNING_DURATION_SEC,
+      element,
+    });
+    this.explosions.push({
+      id: this.nextEntityId++,
+      sector: destroyed.sector,
+      sectorCount: destroyed.sectorCount,
+      innerDistance: destroyed.distance,
+      outerDistance: destroyed.distance + destroyed.thickness,
+      element,
+      ageSec: 0,
+      durationSec: WALL_EXPLOSION_DURATION_SEC,
+    });
+    this.screenShake = Math.max(this.screenShake, 0.32);
+    this.emit({ type: 'lightning_cast', chainedCount: 1 });
+    return true;
+  }
+
+  /**
+   * Selects one of the 3 offered Roguelike Boons and resumes Monster Siege gameplay.
+   */
+  public pickBoon(optionIndex: number): boolean {
+    if (this.phase !== 'boon' || optionIndex < 0 || optionIndex >= this.pendingBoons.length) {
+      return false;
+    }
+    const chosen = this.pendingBoons[optionIndex]!;
+    this.pendingBoons.length = 0;
+    this.applyBoon(chosen);
+    this.phase = 'playing';
+    // Brief 0.6s grace shield after resuming from a boon card so the player reorients cleanly
+    this.player.invulnSec = Math.max(this.player.invulnSec, 0.6);
+    this.emit({ type: 'boon_picked', boon: chosen });
+    return true;
+  }
+
+  private applyBoon(boon: BoonDefinition): void {
+    this.activeBoons.push(boon.id);
+    switch (boon.id) {
+      case 'pyromancy':
+        this.maxFireballCharges = Math.min(10, this.maxFireballCharges + 2);
+        this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 2);
+        this.fireballSplashScale = Math.min(2.2, this.fireballSplashScale + 0.35);
+        break;
+      case 'swift_boots':
+        this.playerSpeedMultiplier = Math.min(1.55, this.playerSpeedMultiplier + 0.15);
+        this.dashMaxCd = Math.max(1.4, this.dashMaxCd * 0.8);
+        this.dashCd = Math.min(this.dashCd, this.dashMaxCd);
+        break;
+      case 'permafrost':
+        this.frostNovaMaxCd = Math.max(2.4, this.frostNovaMaxCd * 0.78);
+        this.frostNovaCd = Math.min(this.frostNovaCd, this.frostNovaMaxCd);
+        this.frostRadiusBonus += 28;
+        this.frostDurationBonus += 1.5;
+        break;
+      case 'stormcaller':
+        this.lightningMaxTargets = Math.min(10, this.lightningMaxTargets + 2);
+        this.lightningMaxCd = Math.max(2.8, this.lightningMaxCd * 0.78);
+        this.lightningCd = Math.min(this.lightningCd, this.lightningMaxCd);
+        break;
+      case 'vitality':
+        if (this.player.hp < this.player.maxHp) {
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
+        } else if (this.player.maxHp < MAX_HP_CAP) {
+          this.player.maxHp++;
+          this.player.hp++;
+        } else {
+          this.hasAegisShield = true;
+        }
+        break;
+      case 'aegis':
+        this.hasAegisShield = true;
+        break;
+    }
+  }
+
+  private offerBoons(): void {
+    // Filter out Aegis if already shielded; pick 3 unique options deterministically
+    const pool = ROGUELIKE_BOONS.filter((b) => !(b.id === 'aegis' && this.hasAegisShield));
+    const copy = [...pool];
+    const offered: BoonDefinition[] = [];
+    while (offered.length < 3 && copy.length > 0) {
+      const idx = this.rng.nextInt(0, copy.length - 1);
+      offered.push(copy.splice(idx, 1)[0]!);
+    }
+
+    if (this.autoPickBoons) {
+      const chosen = offered[0];
+      if (chosen) {
+        this.applyBoon(chosen);
+        this.emit({ type: 'boon_picked', boon: chosen });
+      }
+      return;
+    }
+
+    this.pendingBoons.length = 0;
+    for (const b of offered) this.pendingBoons.push(b);
+    this.phase = 'boon';
+    this.emit({ type: 'boon_offered', options: [...this.pendingBoons] });
   }
 
   public pause(): void {
@@ -351,8 +822,22 @@ export class GameSimulation {
     this.creatures.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
-    this.fireballCharges = this.maxFireballCharges;
+    this.frostWaves.length = 0;
+    this.lightningBolts.length = 0;
+    this.dashGhosts.length = 0;
+    this.pendingBoons.length = 0;
+    this.activeBoons.length = 0;
+    this.fireballCharges = this.baseMaxFireballCharges;
+    this.maxFireballCharges = this.baseMaxFireballCharges;
     this.fireballCooldownSec = 0;
+    this.frostNovaCd = 0;
+    this.dashCd = 0;
+    this.lightningCd = 0;
+    this.frostSlowSec = 0;
+    this.hasAegisShield = false;
+    this.player.hp = this.baseMaxHp;
+    this.player.maxHp = this.baseMaxHp;
+    this.player.invulnSec = 0;
     this.biomeIndex = this.startBiomeIndex;
     this.stageIndex = 0;
     const stage = this.getCurrentStage();
@@ -384,10 +869,17 @@ export class GameSimulation {
     }
 
     if (this.phase !== 'playing') {
-      // Keep fading out fiery explosions smoothly if hit happened mid-explosion
+      // Keep fading out visual spell FX smoothly during boon selection / gameover
       this.advanceExplosions(dt, 0);
+      this.advanceSpellFx(dt);
       return;
     }
+
+    this.frostNovaCd = Math.max(0, this.frostNovaCd - dt);
+    this.dashCd = Math.max(0, this.dashCd - dt);
+    this.lightningCd = Math.max(0, this.lightningCd - dt);
+    this.frostSlowSec = Math.max(0, this.frostSlowSec - dt);
+    this.player.invulnSec = Math.max(0, this.player.invulnSec - dt);
 
     this.elapsedSec += dt;
     this.landscapeElapsedSec += dt;
@@ -395,9 +887,12 @@ export class GameSimulation {
       this.bestTimeSec = this.elapsedSec;
     }
 
-    // 1. Update 5-stage progression within current landscape + endless landscape transitions
+    // 1. Update 5-stage progression within current landscape + endless landscape transitions + Wave Boons
     this.updateProgression();
     this.syncBiomeDynamics();
+    if (this.phase !== 'playing') {
+      return;
+    }
 
     // 2. Beat pulse & landscape-tuned rotation reversals
     const biome = this.getCurrentBiome();
@@ -423,12 +918,14 @@ export class GameSimulation {
     // 3. Player orbital steering + forgiving side-slide along curved walls & radial dividers
     this.updatePlayerMovement(dt, input);
 
-    // 4. Advance wizard fireballs outward & blow up hit walls/creatures BEFORE lethal player collision
-    const deltaR = this.wallSpeed * dt;
+    // 4. Advance wizard fireballs & spell FX outward BEFORE lethal collision
+    const chillFactor = this.frostSlowSec > 0 ? (biome.mode === 'creatures' ? 0.45 : 0.65) : 1;
+    const deltaR = this.wallSpeed * chillFactor * dt;
     this.advanceFireballs(dt);
     this.advanceExplosions(dt, deltaR * 0.55);
+    this.advanceSpellFx(dt);
 
-    // 5. Advance curved walls, dividers & creatures inward, check collision, compact arrays in-place
+    // 5. Advance curved walls, dividers & creatures inward, check 3-heart collision, compact arrays in-place
     this.spawnFrontier -= deltaR;
     this.advanceObstaclesAndCollide(dt, deltaR);
 
@@ -489,7 +986,7 @@ export class GameSimulation {
       this.previousStage = fromStage;
       this.stageBlend = 0;
 
-      // Progression reward: advancing to a new medieval stage restores +1 Fireball charge (up to max)
+      // Progression reward: advancing to a new stage/wave restores +1 Fireball charge (up to max)
       this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
 
       this.emit({
@@ -500,6 +997,15 @@ export class GameSimulation {
         stageIndex: targetStageIdx,
         stageName: toStage.name,
       });
+
+      // Offer a Roguelike Arcane Boon between waves in Monster Siege mode!
+      if (biome.mode === 'creatures') {
+        this.offerBoons();
+      }
+    } else if (biome.mode === 'creatures' && this.landscapeElapsedSec >= this.nextEndlessBoonSec) {
+      this.nextEndlessBoonSec += ENDLESS_SIEGE_BOON_INTERVAL_SEC;
+      this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
+      this.offerBoons();
     }
 
     // C) Resolve effective Maze Tier from survival time + stage minimum difficulty
@@ -540,7 +1046,7 @@ export class GameSimulation {
     }
 
     const prevAngle = this.player.angle;
-    const desiredDelta = dir * this.config.playerAngularSpeed * dt;
+    const desiredDelta = dir * this.config.playerAngularSpeed * this.playerSpeedMultiplier * dt;
     let nextAngle = normalizeAngle(prevAngle + desiredDelta);
 
     const playerMinR = this.config.playerOrbitRadius - this.config.playerRadialHalfSize;
@@ -606,8 +1112,10 @@ export class GameSimulation {
     const playerMaxR = this.config.playerOrbitRadius + this.config.playerRadialHalfSize;
     const hitAngleHalf = this.config.playerAngularHalfSize * 0.92;
     const pruneThreshold = this.config.coreRadius * 0.4;
+    const isInvuln = this.player.invulnSec > 0;
 
-    let hit = false;
+    let hitWall = false;
+    let hitCreature = false;
     let newlyCleared = 0;
 
     // Advance and compact walls in-place (zero allocation!)
@@ -618,9 +1126,9 @@ export class GameSimulation {
       const wallInner = wall.distance;
       const wallOuter = wall.distance + wall.thickness;
 
-      if (wallInner <= playerMaxR && wallOuter >= playerMinR) {
+      if (!isInvuln && wallInner <= playerMaxR && wallOuter >= playerMinR) {
         if (angleOverlapsSector(this.player.angle, hitAngleHalf, wall.sector, wall.sectorCount)) {
-          hit = true;
+          hitWall = true;
         }
       }
 
@@ -648,6 +1156,7 @@ export class GameSimulation {
     this.dividers.length = divWrite;
 
     // Advance and compact 360° charging creatures in-place (zero allocation!)
+    const element = this.getElement();
     let creatureWrite = 0;
     for (let i = 0; i < this.creatures.length; i++) {
       const c = this.creatures[i]!;
@@ -664,10 +1173,28 @@ export class GameSimulation {
 
       const cInner = c.distance - c.radialHalfSize;
       const cOuter = c.distance + c.radialHalfSize;
-      if (cInner <= playerMaxR && cOuter >= playerMinR) {
+      let collidedThisCreature = false;
+      if (!isInvuln && !hitCreature && cInner <= playerMaxR && cOuter >= playerMinR) {
         if (angularDistance(this.player.angle, c.angle) <= c.angularHalfWidth + hitAngleHalf) {
-          hit = true;
+          hitCreature = true;
+          collidedThisCreature = true;
         }
+      }
+
+      if (collidedThisCreature) {
+        // Knock out / disperse the colliding creature on impact so it never double-hits
+        this.explosions.push({
+          id: this.nextEntityId++,
+          sector: 0,
+          sectorCount: 8,
+          innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+          outerDistance: c.distance + c.radialHalfSize,
+          centerAngle: c.angle,
+          element,
+          ageSec: 0,
+          durationSec: WALL_EXPLOSION_DURATION_SEC * 0.85,
+        });
+        continue;
       }
 
       if (!c.passed && cOuter < playerMinR) {
@@ -686,18 +1213,47 @@ export class GameSimulation {
       this.emit({ type: 'wall_passed', count: this.wallsCleared });
     }
 
-    if (hit) {
-      this.player.alive = false;
-      this.phase = 'gameover';
-      this.screenShake = 1;
-      this.hitFlash = 1;
-      this.emit({
-        type: 'player_hit',
-        elapsedSec: this.elapsedSec,
-        biomeId: this.getCurrentBiome().id,
-        stageId: this.getCurrentStage().id,
-      });
+    if (hitWall || hitCreature) {
+      this.applyPlayerDamage();
     }
+  }
+
+  private applyPlayerDamage(): void {
+    // Arcane Aegis absorbs 1 hit completely without losing a heart
+    if (this.hasAegisShield) {
+      this.hasAegisShield = false;
+      this.player.invulnSec = SHIELD_INVULN_SEC;
+      this.screenShake = Math.max(this.screenShake, 0.55);
+      this.hitFlash = Math.max(this.hitFlash, 0.5);
+      this.emit({ type: 'shield_broken', elapsedSec: this.elapsedSec });
+      return;
+    }
+
+    // 1 hit = 1 heart gone
+    this.player.hp = Math.max(0, this.player.hp - 1);
+    if (this.player.hp > 0) {
+      this.player.invulnSec = HIT_INVULN_SEC;
+      this.screenShake = Math.max(this.screenShake, 0.72);
+      this.hitFlash = Math.max(this.hitFlash, 0.72);
+      this.emit({
+        type: 'player_damaged',
+        hp: this.player.hp,
+        maxHp: this.player.maxHp,
+        elapsedSec: this.elapsedSec,
+      });
+      return;
+    }
+
+    this.player.alive = false;
+    this.phase = 'gameover';
+    this.screenShake = 1;
+    this.hitFlash = 1;
+    this.emit({
+      type: 'player_hit',
+      elapsedSec: this.elapsedSec,
+      biomeId: this.getCurrentBiome().id,
+      stageId: this.getCurrentStage().id,
+    });
   }
 
   private fillSpawnQueue(): void {
@@ -757,6 +1313,8 @@ export class GameSimulation {
     if (this.fireballs.length === 0) return;
 
     const maxHorizon = this.config.spawnRadius * 1.06;
+    const splashRadial = 36 * this.fireballSplashScale;
+    const splashAngle = 0.32 * this.fireballSplashScale;
     let fbWrite = 0;
 
     for (let i = 0; i < this.fireballs.length; i++) {
@@ -807,15 +1365,16 @@ export class GameSimulation {
         const blastAngle = primary.angle;
         const blastDist = primary.distance;
 
-        // Destroy hit creature + any huddled pack mates inside tight fireball splash radius
+        // Destroy hit creature + any huddled pack mates inside fireball splash radius
         let writeC = 0;
         for (let cIdx = 0; cIdx < this.creatures.length; cIdx++) {
           const c = this.creatures[cIdx]!;
           const isSplashHit =
             cIdx === hitCreatureIndex ||
-            (Math.abs(c.distance - blastDist) <= 34 && angularDistance(c.angle, blastAngle) <= 0.3);
+            (Math.abs(c.distance - blastDist) <= splashRadial && angularDistance(c.angle, blastAngle) <= splashAngle);
           if (isSplashHit) {
             this.wallsCleared++;
+            this.recordKill();
             this.explosions.push({
               id: this.nextEntityId++,
               sector: 0,
@@ -893,6 +1452,46 @@ export class GameSimulation {
     this.explosions.length = write;
   }
 
+  private advanceSpellFx(dt: number): void {
+    if (this.frostWaves.length > 0) {
+      let write = 0;
+      for (let i = 0; i < this.frostWaves.length; i++) {
+        const w = this.frostWaves[i]!;
+        w.ageSec += dt;
+        const p = Math.min(1, w.ageSec / w.durationSec);
+        w.radius = this.config.playerOrbitRadius + (w.maxRadius - this.config.playerOrbitRadius) * (1 - (1 - p) * (1 - p));
+        if (w.ageSec < w.durationSec) {
+          this.frostWaves[write++] = w;
+        }
+      }
+      this.frostWaves.length = write;
+    }
+
+    if (this.lightningBolts.length > 0) {
+      let write = 0;
+      for (let i = 0; i < this.lightningBolts.length; i++) {
+        const bolt = this.lightningBolts[i]!;
+        bolt.ageSec += dt;
+        if (bolt.ageSec < bolt.durationSec) {
+          this.lightningBolts[write++] = bolt;
+        }
+      }
+      this.lightningBolts.length = write;
+    }
+
+    if (this.dashGhosts.length > 0) {
+      let write = 0;
+      for (let i = 0; i < this.dashGhosts.length; i++) {
+        const g = this.dashGhosts[i]!;
+        g.ageSec += dt;
+        if (g.ageSec < g.durationSec) {
+          this.dashGhosts[write++] = g;
+        }
+      }
+      this.dashGhosts.length = write;
+    }
+  }
+
   public getPlayerSector(): number {
     return angleToSector(this.player.angle, this.getCurrentBiome().sectors);
   }
@@ -926,6 +1525,10 @@ export class GameSimulation {
     this.creatures.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
+    this.frostWaves.length = 0;
+    this.lightningBolts.length = 0;
+    this.dashGhosts.length = 0;
+    this.player.invulnSec = 0;
     this.spawnFrontier = Number.POSITIVE_INFINITY;
   }
 
@@ -947,12 +1550,26 @@ export class GameSimulation {
       nextBiomeProgress = Math.max(0, Math.min(1, (this.elapsedSec - prevUnlock) / (nextUnlock - prevUnlock)));
     }
 
+    const ab = this.abilitiesView;
+    ab.fireballCharges = this.fireballCharges;
+    ab.maxFireballCharges = this.maxFireballCharges;
+    ab.frostNovaCd = this.frostNovaCd;
+    ab.frostNovaMaxCd = this.frostNovaMaxCd;
+    ab.dashCd = this.dashCd;
+    ab.dashMaxCd = this.dashMaxCd;
+    ab.lightningCd = this.lightningCd;
+    ab.lightningMaxCd = this.lightningMaxCd;
+    ab.frostSlowSec = this.frostSlowSec;
+    ab.killStreakForCharge = this.killStreakForCharge;
+    ab.hasAegisShield = this.hasAegisShield;
+
     const snap = this.reusableSnapshot;
     snap.phase = this.phase;
     snap.elapsedSec = this.elapsedSec;
     snap.landscapeElapsedSec = this.landscapeElapsedSec;
     snap.bestTimeSec = this.bestTimeSec;
     snap.wallsCleared = this.wallsCleared;
+    snap.kills = this.kills;
     snap.fireballCharges = this.fireballCharges;
     snap.maxFireballCharges = this.maxFireballCharges;
     snap.mazeTier = this.mazeTier;
@@ -982,6 +1599,7 @@ export class GameSimulation {
     const view = this.getReadonlySnapshot();
     return {
       ...view,
+      abilities: { ...this.abilitiesView },
       player: {
         ...this.player,
         trail: [...this.player.trail],
@@ -991,6 +1609,11 @@ export class GameSimulation {
       creatures: [...this.creatures],
       fireballs: [...this.fireballs],
       explosions: [...this.explosions],
+      frostWaves: [...this.frostWaves],
+      lightningBolts: [...this.lightningBolts],
+      dashGhosts: [...this.dashGhosts],
+      pendingBoons: [...this.pendingBoons],
+      activeBoons: [...this.activeBoons],
     };
   }
 }

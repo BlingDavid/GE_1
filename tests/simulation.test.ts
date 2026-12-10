@@ -57,7 +57,7 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(snapA.walls.length).toBe(snapB.walls.length);
   });
 
-  it('triggers gameover and emits player_hit when an incoming wall hits the adventurer', () => {
+  it('removes 1 heart per hit (3 hearts total) with brief i-frames and triggers gameover on the 3rd hit', () => {
     const config = createDefaultGameConfig(123);
     const sim = new GameSimulation(config);
     const events: EngineEvent[] = [];
@@ -65,7 +65,10 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
 
     sim.startRun(123);
     sim.clearObstaclesForTest();
+    expect(sim.getSnapshot().player.hp).toBe(3);
+    expect(sim.getSnapshot().player.maxHp).toBe(3);
 
+    // Hit 1: 3 -> 2 hearts (stays playing with invulnerability frames)
     sim.injectWallForTest({
       sector: 0,
       sectorCount: 6,
@@ -73,7 +76,35 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
       thickness: 24,
       stageId: 'ek_village',
     });
+    for (let i = 0; i < 120; i++) sim.step(1 / 240, IDLE);
+    expect(sim.getSnapshot().phase).toBe('playing');
+    expect(sim.getSnapshot().player.hp).toBe(2);
+    expect(sim.getSnapshot().player.invulnSec).toBeGreaterThan(0);
 
+    // Wait out i-frames, then Hit 2: 2 -> 1 heart
+    for (let i = 0; i < 360; i++) sim.step(1 / 240, IDLE);
+    sim.clearObstaclesForTest();
+    sim.injectWallForTest({
+      sector: 0,
+      sectorCount: 6,
+      distance: config.playerOrbitRadius + 25,
+      thickness: 24,
+      stageId: 'ek_village',
+    });
+    for (let i = 0; i < 120; i++) sim.step(1 / 240, IDLE);
+    expect(sim.getSnapshot().phase).toBe('playing');
+    expect(sim.getSnapshot().player.hp).toBe(1);
+
+    // Wait out i-frames, then Hit 3: 1 -> 0 hearts -> gameover + player_hit
+    for (let i = 0; i < 360; i++) sim.step(1 / 240, IDLE);
+    sim.clearObstaclesForTest();
+    sim.injectWallForTest({
+      sector: 0,
+      sectorCount: 6,
+      distance: config.playerOrbitRadius + 25,
+      thickness: 24,
+      stageId: 'ek_village',
+    });
     for (let i = 0; i < 120; i++) {
       sim.step(1 / 240, IDLE);
       if (sim.getSnapshot().phase === 'gameover') break;
@@ -82,6 +113,8 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     const snap = sim.getSnapshot();
     expect(snap.phase).toBe('gameover');
     expect(snap.player.alive).toBe(false);
+    expect(snap.player.hp).toBe(0);
+    expect(events.filter((e) => e.type === 'player_damaged').length).toBe(2);
     expect(events.some((e) => e.type === 'player_hit')).toBe(true);
   });
 
@@ -275,7 +308,7 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(snap.wallSpeed).toBeGreaterThan(280);
   });
 
-  it('maintains spacious clearance around the wizard and eliminates immediately on leading-edge contact', () => {
+  it('maintains spacious clearance around the wizard and deducts 1 heart immediately on leading-edge contact', () => {
     const config = createDefaultGameConfig(42);
     // Generous open space between the central fountain rim and the wizard's inner hitbox edge
     expect(config.playerOrbitRadius - config.playerRadialHalfSize - config.coreRadius).toBeGreaterThanOrEqual(24);
@@ -283,8 +316,9 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     const sim = new GameSimulation(config);
     sim.startRun(42);
     sim.clearObstaclesForTest();
+    expect(sim.getSnapshot().player.hp).toBe(3);
 
-    // Place a wall 1 world unit outside the wizard's leading radial hitbox edge: must be alive before contact
+    // Place a wall 1 world unit outside the wizard's leading radial hitbox edge: full 3 hearts before contact
     sim.injectWallForTest({
       sector: 0,
       sectorCount: 6,
@@ -293,14 +327,15 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
       stageId: 'ek_village',
     });
 
-    // Step 1 tick (wall moves ~0.74u inward, still 0.26u clear) -> alive
+    // Step 1 tick (wall moves ~0.51u inward, still ~0.49u clear) -> still 3 hearts
+    sim.step(1 / 240, IDLE);
+    expect(sim.getSnapshot().player.hp).toBe(3);
+
+    // Step 1 more tick (wall crosses playerOrbitRadius + playerRadialHalfSize) -> immediately loses 1 heart (3 -> 2)!
     sim.step(1 / 240, IDLE);
     expect(sim.getSnapshot().phase).toBe('playing');
-
-    // Step 1 more tick (wall crosses playerOrbitRadius + playerRadialHalfSize) -> instant elimination!
-    sim.step(1 / 240, IDLE);
-    expect(sim.getSnapshot().phase).toBe('gameover');
-    expect(sim.getSnapshot().player.alive).toBe(false);
+    expect(sim.getSnapshot().player.hp).toBe(2);
+    expect(sim.getSnapshot().player.invulnSec).toBeGreaterThan(0);
   });
 
   it('grants 5 fireball charges that blow up walls ahead in flames and let the wizard pass through safely', () => {
@@ -481,7 +516,7 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(afterBlast.wallsCleared).toBe(1);
     expect(events.some((e) => e.type === 'creature_slain' && e.kind === 'dragon')).toBe(true);
 
-    // Inject a Goblin directly ahead without casting fireball -> eliminates player on contact
+    // Inject a Goblin directly ahead without casting -> removes 1 heart (3 -> 2) and disperses the goblin!
     sim.injectCreatureForTest({
       kind: 'goblin',
       angle: sim.getSnapshot().player.angle,
@@ -500,9 +535,123 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
 
     for (let i = 0; i < 80; i++) {
       sim.step(1 / 240, IDLE);
-      if (sim.getSnapshot().phase === 'gameover') break;
     }
-    expect(sim.getSnapshot().phase).toBe('gameover');
-    expect(sim.getSnapshot().player.alive).toBe(false);
+    expect(sim.getSnapshot().phase).toBe('playing');
+    expect(sim.getSnapshot().player.hp).toBe(2);
+    expect(sim.getSnapshot().creatures.length).toBe(0);
+  });
+
+  it('supports Frost Nova, Arcane Dash, Chain Lightning, and Roguelike Wave Boons in Monster Siege', () => {
+    const config = createDefaultGameConfig(909);
+    const siegeIndex = config.biomes.findIndex((b) => b.id === 'monster_siege');
+    const sim = new GameSimulation(config);
+    sim.setStartBiome(siegeIndex, false);
+    sim.startRun(909);
+    sim.clearObstaclesForTest();
+
+    // 1. Frost Nova shatters close creatures (< 172u) and chills distant ones
+    sim.injectCreatureForTest({
+      kind: 'goblin',
+      angle: 0.5,
+      distance: 130,
+      speedMul: 1.0,
+      angularDrift: 0,
+      weaveAmp: 0,
+      weaveFreq: 0,
+      weavePhase: 0,
+      radialHalfSize: 9.5,
+      angularHalfWidth: 0.125,
+      renderSize: 28,
+      stageId: 'ms_goblins',
+      animTime: 0,
+    });
+    sim.injectCreatureForTest({
+      kind: 'skeleton',
+      angle: 2.0,
+      distance: 300,
+      speedMul: 1.0,
+      angularDrift: 0,
+      weaveAmp: 0,
+      weaveFreq: 0,
+      weavePhase: 0,
+      radialHalfSize: 10.5,
+      angularHalfWidth: 0.135,
+      renderSize: 30,
+      stageId: 'ms_skeletons',
+      animTime: 0,
+    });
+
+    expect(sim.castFrostNova()).toBe(true);
+    expect(sim.castFrostNova()).toBe(false); // on cooldown
+    const afterFrost = sim.getSnapshot();
+    expect(afterFrost.creatures.length).toBe(1); // goblin shattered, distant skeleton remains
+    expect(afterFrost.kills).toBe(1);
+    expect(afterFrost.abilities.frostSlowSec).toBeGreaterThan(2.5);
+    expect(afterFrost.frostWaves.length).toBe(1);
+
+    // 2. Chain Lightning chains across up to 4 nearby monsters
+    sim.clearObstaclesForTest();
+    for (let i = 0; i < 4; i++) {
+      sim.injectCreatureForTest({
+        kind: 'orc',
+        angle: 0.4 + i * 0.22,
+        distance: 190 + i * 10,
+        speedMul: 1.0,
+        angularDrift: 0,
+        weaveAmp: 0,
+        weaveFreq: 0,
+        weavePhase: 0,
+        radialHalfSize: 12.5,
+        angularHalfWidth: 0.155,
+        renderSize: 34,
+        stageId: 'ms_orcs',
+        animTime: 0,
+      });
+    }
+    expect(sim.castChainLightning()).toBe(true);
+    const afterZap = sim.getSnapshot();
+    expect(afterZap.creatures.length).toBe(0);
+    expect(afterZap.kills).toBe(5);
+    expect(afterZap.lightningBolts.length).toBe(1);
+    expect(afterZap.lightningBolts[0]!.points.length).toBe(5); // wizard + 4 chained orcs
+
+    // 3. Arcane Dash phase-blinks around the orbit, grants brief invuln, and slays a monster along the arc
+    const startAngle = sim.getSnapshot().player.angle;
+    sim.injectCreatureForTest({
+      kind: 'dark_knight',
+      angle: startAngle + 0.6,
+      distance: config.playerOrbitRadius + 8,
+      speedMul: 1.0,
+      angularDrift: 0,
+      weaveAmp: 0,
+      weaveFreq: 0,
+      weavePhase: 0,
+      radialHalfSize: 12.5,
+      angularHalfWidth: 0.155,
+      renderSize: 34,
+      stageId: 'ms_dark_knights',
+      animTime: 0,
+    });
+    expect(sim.castArcaneDash(1)).toBe(true);
+    const afterDash = sim.getSnapshot();
+    expect(afterDash.creatures.length).toBe(0);
+    expect(afterDash.kills).toBe(6); // 6th kill triggers +1 Fireball recharge if below max
+    expect(afterDash.player.invulnSec).toBeGreaterThan(0.35);
+    expect(afterDash.dashGhosts.length).toBe(4);
+
+    // 4. Advancing into Wave 2 (10s) offers 3 Roguelike Boons and pauses in 'boon' phase until picked
+    sim.clearObstaclesForTest();
+    while (sim.getSnapshot().phase === 'playing' && sim.getSnapshot().elapsedSec < 11) {
+      sim.step(1 / 240, IDLE);
+    }
+    const boonSnap = sim.getSnapshot();
+    expect(boonSnap.phase).toBe('boon');
+    expect(boonSnap.pendingBoons.length).toBe(3);
+
+    expect(sim.pickBoon(0)).toBe(true);
+    const resumedSnap = sim.getSnapshot();
+    expect(resumedSnap.phase).toBe('playing');
+    expect(resumedSnap.activeBoons.length).toBe(1);
+    expect(resumedSnap.pendingBoons.length).toBe(0);
   });
 });

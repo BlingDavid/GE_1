@@ -1,4 +1,4 @@
-export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+export type GamePhase = 'title' | 'playing' | 'boon' | 'paused' | 'gameover';
 
 export type MazeTier = 1 | 2 | 3 | 4;
 
@@ -13,6 +13,55 @@ export type DifficultyLabel = 'Apprentice' | 'Knight' | 'Warden' | 'Sovereign' |
 export type BiomeMode = 'maze' | 'creatures';
 
 export type CreatureKind = 'goblin' | 'skeleton' | 'orc' | 'shadow_bat' | 'dark_knight' | 'dragon';
+
+export type BoonId = 'pyromancy' | 'swift_boots' | 'permafrost' | 'stormcaller' | 'vitality' | 'aegis';
+
+export interface BoonDefinition {
+  id: BoonId;
+  name: string;
+  tag: string;
+  description: string;
+  accent: string;
+}
+
+export interface AbilityState {
+  fireballCharges: number;
+  maxFireballCharges: number;
+  frostNovaCd: number;
+  frostNovaMaxCd: number;
+  dashCd: number;
+  dashMaxCd: number;
+  lightningCd: number;
+  lightningMaxCd: number;
+  frostSlowSec: number;
+  killStreakForCharge: number;
+  hasAegisShield: boolean;
+}
+
+export interface FrostNovaWave {
+  id: number;
+  radius: number;
+  maxRadius: number;
+  ageSec: number;
+  durationSec: number;
+  element: FireballElement;
+}
+
+export interface LightningBolt {
+  id: number;
+  points: readonly { x: number; y: number }[];
+  ageSec: number;
+  durationSec: number;
+  element: FireballElement;
+}
+
+export interface DashAfterimage {
+  id: number;
+  angle: number;
+  ageSec: number;
+  durationSec: number;
+  element: FireballElement;
+}
 
 export interface PixelSpriteDefinition {
   readonly grid: readonly string[];
@@ -122,6 +171,8 @@ export interface EngineConfig {
   maxSpeedMultiplier: number;
   /** Ordered list of multi-stage medieval landscapes */
   biomes: readonly BiomeDefinition[];
+  /** Starting & maximum hearts per run (default 3; 1 hit = 1 heart) */
+  maxHp?: number;
   /** Number of fireball ability charges granted per run (default 5) */
   maxFireballCharges?: number;
   /** Optional deterministic PRNG seed */
@@ -263,6 +314,12 @@ export interface PlayerState {
   animTime: number;
   /** Alive flag */
   alive: boolean;
+  /** Remaining hearts (1 hit = 1 heart gone) */
+  hp: number;
+  /** Max hearts (starts at 3, can increase via Vitality Elixir boon) */
+  maxHp: number;
+  /** Remaining post-hit or Arcane Dash invulnerability seconds */
+  invulnSec: number;
   /** Selected adventurer sprite skin */
   skin: AdventurerSkin;
   /** Ring buffer of recent angles for magic/scarf motion ribbon rendering */
@@ -273,13 +330,20 @@ export type EngineEvent =
   | { type: 'run_started'; biomeId: string; stageId: string; seed: number }
   | { type: 'wall_passed'; count: number }
   | { type: 'fireball_cast'; remainingCharges: number }
+  | { type: 'frost_nova_cast'; shatteredCount: number }
+  | { type: 'dash_cast'; slainCount: number }
+  | { type: 'lightning_cast'; chainedCount: number }
   | { type: 'wall_destroyed'; sector: number; distance: number; remainingCharges: number }
   | { type: 'creature_slain'; kind: CreatureKind; distance: number; remainingCharges: number }
+  | { type: 'boon_offered'; options: readonly BoonDefinition[] }
+  | { type: 'boon_picked'; boon: BoonDefinition }
   | { type: 'stage_changed'; biomeId: string; fromStageId: string; toStageId: string; stageIndex: number; stageName: string }
   | { type: 'biome_changed'; fromBiomeId: string; toBiomeId: string; elapsedSec: number }
   | { type: 'tier_changed'; tier: MazeTier }
   | { type: 'rotation_reversed'; direction: -1 | 1 }
   | { type: 'beat_pulse'; beatIndex: number }
+  | { type: 'shield_broken'; elapsedSec: number }
+  | { type: 'player_damaged'; hp: number; maxHp: number; elapsedSec: number }
   | { type: 'player_hit'; elapsedSec: number; biomeId: string; stageId: string };
 
 export interface PerformanceMetrics {
@@ -301,8 +365,10 @@ export interface SimulationSnapshot {
   landscapeElapsedSec: number;
   bestTimeSec: number;
   wallsCleared: number;
+  kills: number;
   fireballCharges: number;
   maxFireballCharges: number;
+  abilities: Readonly<AbilityState>;
   mazeTier: MazeTier;
   biomeIndex: number;
   biome: BiomeDefinition;
@@ -326,6 +392,11 @@ export interface SimulationSnapshot {
   creatures: readonly CreatureEntity[];
   fireballs: readonly FireballProjectile[];
   explosions: readonly WallExplosion[];
+  frostWaves: readonly FrostNovaWave[];
+  lightningBolts: readonly LightningBolt[];
+  dashGhosts: readonly DashAfterimage[];
+  pendingBoons: readonly BoonDefinition[];
+  activeBoons: readonly BoonId[];
   endlessMode: boolean;
   seed: number;
 }

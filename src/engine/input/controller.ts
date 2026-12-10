@@ -3,6 +3,10 @@ import type { InputState } from '../core/types';
 export interface InputActionCallbacks {
   onConfirm?: () => void;
   onCastFireball?: () => void;
+  onCastFrostNova?: () => void;
+  onCastDash?: () => void;
+  onCastLightning?: () => void;
+  onDigitKey?: (digit: 1 | 2 | 3 | 4) => void;
   onPause?: () => void;
   onRestart?: () => void;
   onMute?: () => void;
@@ -10,7 +14,7 @@ export interface InputActionCallbacks {
 
 /**
  * Unified keyboard + pointer/touch controller for GE_1.
- * Supports ArrowLeft/ArrowRight, A/D, ArrowUp/W/Space fireball cast, and left/right screen-half steering.
+ * Supports ArrowLeft/ArrowRight, A/D, 4 roguelike spell hotkeys (Space/W/Up, Q, E/Shift, R, 1-4), and touch steering.
  */
 export class InputController {
   private readonly target: HTMLElement;
@@ -58,10 +62,22 @@ export class InputController {
         this.callbacks.onConfirm?.();
       } else if (event.code === 'ArrowUp' || event.code === 'KeyW') {
         this.callbacks.onCastFireball?.();
+      } else if (event.code === 'KeyQ') {
+        this.callbacks.onCastFrostNova?.();
+      } else if (event.code === 'KeyE' || event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
+        this.callbacks.onCastDash?.();
+      } else if (event.code === 'KeyR') {
+        this.callbacks.onCastLightning?.();
+      } else if (event.code === 'Digit1') {
+        this.callbacks.onDigitKey?.(1);
+      } else if (event.code === 'Digit2') {
+        this.callbacks.onDigitKey?.(2);
+      } else if (event.code === 'Digit3') {
+        this.callbacks.onDigitKey?.(3);
+      } else if (event.code === 'Digit4') {
+        this.callbacks.onDigitKey?.(4);
       } else if (event.code === 'KeyP' || event.code === 'Escape') {
         this.callbacks.onPause?.();
-      } else if (event.code === 'KeyR') {
-        this.callbacks.onRestart?.();
       } else if (event.code === 'KeyM') {
         this.callbacks.onMute?.();
       }

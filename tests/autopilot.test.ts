@@ -38,9 +38,11 @@ interface SimulationRunReport {
 function runHeadlessAutopilot(scenario: SimulationScenario): SimulationRunReport {
   const config = createDefaultGameConfig(scenario.seed);
   const sim = new GameSimulation(config);
+  sim.setAutoPickBoons(true);
   sim.setStartBiome(scenario.biomeIndex, scenario.endlessMode);
 
   let reversals = 0;
+  let damageTaken = 0;
   let maxTier: MazeTier = 1;
   const realmsVisited: string[] = [];
 
@@ -53,6 +55,8 @@ function runHeadlessAutopilot(scenario: SimulationScenario): SimulationRunReport
       }
     } else if (event.type === 'rotation_reversed') {
       reversals++;
+    } else if (event.type === 'player_damaged' || event.type === 'shield_broken') {
+      damageTaken++;
     } else if (event.type === 'tier_changed') {
       if (event.tier > maxTier) {
         maxTier = event.tier;
@@ -83,7 +87,7 @@ function runHeadlessAutopilot(scenario: SimulationScenario): SimulationRunReport
   const wallClockMs = Math.max(0.001, performance.now() - t0);
 
   const finalSnap = sim.getSnapshot();
-  const survived = finalSnap.phase === 'playing' && finalSnap.player.alive;
+  const survived = finalSnap.phase === 'playing' && finalSnap.player.alive && damageTaken === 0;
 
   let hitDiagnostic: string | undefined;
   if (!survived) {
