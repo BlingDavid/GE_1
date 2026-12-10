@@ -112,6 +112,9 @@ export class CanvasRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly bezelCanvas: HTMLCanvasElement;
   private readonly bezelCtx: CanvasRenderingContext2D;
+  private readonly arenaCanvas: HTMLCanvasElement;
+  private readonly arenaCtx: CanvasRenderingContext2D;
+  private readonly biomeBackgrounds = new Map<string, HTMLImageElement>();
 
   private readonly config: EngineConfig;
   private readonly spriteBank = new AdventurerSpriteBank();
@@ -133,7 +136,8 @@ export class CanvasRenderer {
 
   private groundScrollOffset = 0;
   private animClock = 0;
-  private lastBezelFogColor = '';
+  private lastBezelKey = '';
+  private lastArenaKey = '';
 
   constructor(canvas: HTMLCanvasElement, config: EngineConfig) {
     this.canvas = canvas;
@@ -146,10 +150,18 @@ export class CanvasRenderer {
     if (!bezelCtx) throw new Error('Failed to acquire bezel cache context for GE_1');
     this.bezelCtx = bezelCtx;
 
+    this.arenaCanvas = document.createElement('canvas');
+    this.arenaCanvas.width = 512;
+    this.arenaCanvas.height = 512;
+    const arenaCtx = this.arenaCanvas.getContext('2d');
+    if (!arenaCtx) throw new Error('Failed to acquire arena terrain cache context for GE_1');
+    this.arenaCtx = arenaCtx;
+
     this.config = config;
     this.activePalette = { ...config.biomes[0]!.stages[0]!.palette };
     this.stageAtlas.precompileBiomes(config.biomes);
     this.creatureSprites.precompileAll();
+    this.preloadRealmBackgrounds();
 
     const compileFire = (el: FireballElement): readonly [HTMLCanvasElement, HTMLCanvasElement] => {
       const palette = FIREBALL_PALETTES[el];
@@ -180,6 +192,29 @@ export class CanvasRenderer {
     this.resize();
   }
 
+  private preloadRealmBackgrounds(): void {
+    if (typeof Image === 'undefined') return;
+    for (const biome of this.config.biomes) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        // Trigger crisp re-bake of bezel panorama & arena floor as soon as art arrives
+        this.lastBezelKey = '';
+        this.lastArenaKey = '';
+      };
+      img.src = `/backgrounds/${biome.id}.jpg`;
+      this.biomeBackgrounds.set(biome.id, img);
+    }
+  }
+
+  private getLoadedBg(biomeId: string): HTMLImageElement | null {
+    const img = this.biomeBackgrounds.get(biomeId);
+    if (img && img.complete && img.naturalWidth > 0) {
+      return img;
+    }
+    return null;
+  }
+
   public resize(): void {
     const rect = this.canvas.getBoundingClientRect();
     const cssW = Math.max(320, Math.floor(rect.width || window.innerWidth));
@@ -199,11 +234,11 @@ export class CanvasRenderer {
     this.centerY = Math.round(this.virtualHeight * 0.535);
     this.worldScale = this.portalRadiusPx / (this.config.spawnRadius * 0.96);
 
-    this.lastBezelFogColor = '';
-    this.bakeCircularBezel(this.activePalette.horizonFog);
+    this.lastBezelKey = '';
+    this.bakeCircularBezel(this.config.biomes[0]!.id, this.activePalette.horizonFog);
   }
 
-  private bakeCircularBezel(fogColorHex: string): void {
+  private bakeCircularBezel(biomeId: string, fogColorHex: string): void {
     const bctx = this.bezelCtx;
     const w = this.virtualWidth;
     const h = this.virtualHeight;
@@ -224,25 +259,46 @@ export class CanvasRenderer {
     bctx.arc(cx, cy, r + 1, 0, TWO_PI);
     bctx.fill();
 
-    // 2. Opaque outer medieval tapestry mask (replaces expensive per-frame ctx.clip!)
+    // 2. Full-bleed 64-bit medieval diorama panorama outside the circular arena (zero per-frame clip!)
+    bctx.save();
     bctx.beginPath();
     bctx.rect(0, 0, w, h);
     bctx.arc(cx, cy, r, 0, TWO_PI, true);
     bctx.closePath();
-    bctx.fillStyle = '#0d0b10';
-    bctx.fill();
+    bctx.clip();
 
-    bctx.fillStyle = 'rgba(220, 195, 145, 0.045)';
-    const outerSq = (r + 12) * (r + 12);
-    for (let y = 8; y < h; y += 16) {
-      for (let x = 8; x < w; x += 16) {
-        if ((x - cx) ** 2 + (y - cy) ** 2 > outerSq) bctx.fillRect(x, y, 2, 2);
-      }
+    const bgImg = this.getLoadedBg(biomeId);
+    if (bgImg) {
+      const scale = Math.max(w / bgImg.naturalWidth, h / bgImg.naturalHeight);
+      const dw = bgImg.naturalWidth * scale;
+      const dh = bgImg.naturalHeight * scale;
+      const dx = (w - dw) * 0.5;
+      const dy = (h - dh) * 0.5;
+      bctx.imageSmoothingEnabled = false;
+      bctx.drawImage(bgImg, dx, dy, dw, dh);
+
+      // Subtle atmospheric scrim + edge vignette so the panoramic diorama shines while HUD stays crystal-readable
+      const vig = bctx.createRadialGradient(cx, cy, r * 0.96, cx, cy, Math.max(w, h) * 0.72);
+      vig.addColorStop(0, 'rgba(10, 8, 14, 0.28)');
+      vig.addColorStop(0.55, 'rgba(10, 8, 14, 0.36)');
+      vig.addColorStop(1, 'rgba(8, 6, 12, 0.68)');
+      bctx.fillStyle = vig;
+      bctx.fillRect(0, 0, w, h);
+    } else {
+      bctx.fillStyle = '#0d0b10';
+      bctx.fillRect(0, 0, w, h);
     }
+    bctx.restore();
 
-    // 3. Carved wood & antique gold compass bezel rings
+    // 3. Soft drop shadow + carved oak & antique gold compass bezel rings
+    bctx.beginPath();
+    bctx.arc(cx, cy, r + 9, 0, TWO_PI);
+    bctx.lineWidth = 8;
+    bctx.strokeStyle = 'rgba(6, 4, 10, 0.62)';
+    bctx.stroke();
+
     const rings: readonly [number, number, string][] = [
-      [r + 6, 4, '#08060a'], [r + 3, 6, '#3b291c'], [r + 6, 1.5, '#a67d44'], [r, 2, '#e0bc75'],
+      [r + 7, 4.5, '#08060a'], [r + 3.5, 7, '#3b291c'], [r + 7, 1.8, '#b88e4f'], [r, 2.5, '#f0cc7a'],
     ];
     for (const [radius, lw, color] of rings) {
       bctx.beginPath();
@@ -254,17 +310,63 @@ export class CanvasRenderer {
 
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * TWO_PI;
-      const px = Math.round(cx + Math.cos(a) * (r + 3));
-      const py = Math.round(cy + Math.sin(a) * (r + 3));
+      const px = Math.round(cx + Math.cos(a) * (r + 3.5));
+      const py = Math.round(cy + Math.sin(a) * (r + 3.5));
       if (i % 4 === 0) {
-        bctx.fillStyle = '#17110c'; bctx.fillRect(px - 4, py - 4, 8, 8);
-        bctx.fillStyle = '#f5d27a'; bctx.fillRect(px - 3, py - 3, 6, 6);
+        bctx.fillStyle = '#17110c'; bctx.fillRect(px - 5, py - 5, 10, 10);
+        bctx.fillStyle = '#f5d27a'; bctx.fillRect(px - 4, py - 4, 8, 8);
         bctx.fillStyle = '#fff9de'; bctx.fillRect(px - 1, py - 1, 2, 2);
       } else {
-        bctx.fillStyle = '#c49a52'; bctx.fillRect(px - 1, py - 1, 2, 2);
+        bctx.fillStyle = '#c49a52'; bctx.fillRect(px - 1.5, py - 1.5, 3, 3);
       }
     }
-    this.lastBezelFogColor = fogColorHex;
+    this.lastBezelKey = `${biomeId}|${fogColorHex}|${bgImg ? 1 : 0}`;
+  }
+
+  private bakeArenaFloor(biomeId: string, stageId: string, pal: BiomePalette): void {
+    const actx = this.arenaCtx;
+    const size = this.arenaCanvas.width;
+    const half = size * 0.5;
+    actx.clearRect(0, 0, size, size);
+
+    actx.save();
+    actx.beginPath();
+    actx.arc(half, half, half, 0, TWO_PI);
+    actx.closePath();
+    actx.clip();
+
+    // Base rich radial terrain fill
+    actx.fillStyle = pal.groundOuter;
+    actx.fillRect(0, 0, size, size);
+    actx.beginPath();
+    actx.arc(half, half, half * 0.72, 0, TWO_PI);
+    actx.fillStyle = pal.groundInner;
+    actx.fill();
+
+    // Blend overhead center crop of the realm's 64-bit diorama art into the rotating arena floor
+    const bgImg = this.getLoadedBg(biomeId);
+    if (bgImg) {
+      const crop = Math.min(bgImg.naturalWidth, bgImg.naturalHeight);
+      const sx = (bgImg.naturalWidth - crop) * 0.5;
+      const sy = (bgImg.naturalHeight - crop) * 0.5;
+      actx.imageSmoothingEnabled = false;
+      actx.globalAlpha = 0.42;
+      actx.drawImage(bgImg, sx, sy, crop, crop, 0, 0, size, size);
+      actx.globalAlpha = 1;
+
+      // Stage-tinted radial contrast wash so sprites, monsters, & spells pop with high readability
+      const innerRgb = parseHexRgb(pal.groundInner.startsWith('#') ? pal.groundInner : '#24301f');
+      const outerRgb = parseHexRgb(pal.groundOuter.startsWith('#') ? pal.groundOuter : '#161f14');
+      const wash = actx.createRadialGradient(half, half, size * 0.08, half, half, half);
+      wash.addColorStop(0, `rgba(${innerRgb.r},${innerRgb.g},${innerRgb.b},0.62)`);
+      wash.addColorStop(0.68, `rgba(${innerRgb.r},${innerRgb.g},${innerRgb.b},0.52)`);
+      wash.addColorStop(1, `rgba(${outerRgb.r},${outerRgb.g},${outerRgb.b},0.68)`);
+      actx.fillStyle = wash;
+      actx.fillRect(0, 0, size, size);
+    }
+
+    actx.restore();
+    this.lastArenaKey = `${biomeId}|${stageId}|${bgImg ? 1 : 0}`;
   }
 
   public render(snapshot: SimulationSnapshot, frameDt: number): void {
@@ -272,8 +374,15 @@ export class CanvasRenderer {
     this.animClock += safeDt;
 
     const pal = blendPalettesInto(snapshot.previousStage.palette, snapshot.stage.palette, snapshot.stageBlend, this.activePalette);
-    if (snapshot.stageBlend >= 0.99 && snapshot.stage.palette.horizonFog !== this.lastBezelFogColor) {
-      this.bakeCircularBezel(snapshot.stage.palette.horizonFog);
+    const loadedFlag = this.getLoadedBg(snapshot.biome.id) ? 1 : 0;
+    const wantedBezelKey = `${snapshot.biome.id}|${snapshot.stage.palette.horizonFog}|${loadedFlag}`;
+    if ((snapshot.stageBlend >= 0.99 || !this.lastBezelKey.startsWith(snapshot.biome.id)) && wantedBezelKey !== this.lastBezelKey) {
+      this.bakeCircularBezel(snapshot.biome.id, snapshot.stage.palette.horizonFog);
+    }
+
+    const wantedArenaKey = `${snapshot.biome.id}|${snapshot.stage.id}|${loadedFlag}`;
+    if (wantedArenaKey !== this.lastArenaKey) {
+      this.bakeArenaFloor(snapshot.biome.id, snapshot.stage.id, snapshot.stage.palette);
     }
 
     const ctx = this.ctx;
@@ -375,12 +484,12 @@ export class CanvasRenderer {
   }
 
   private drawCircularLandscape(ctx: CanvasRenderingContext2D, sectors: number, pal: BiomePalette, horizonR: number): void {
-    ctx.beginPath(); ctx.arc(0, 0, horizonR, 0, TWO_PI); ctx.fillStyle = pal.groundOuter; ctx.fill();
-    ctx.beginPath(); ctx.arc(0, 0, horizonR * 0.72, 0, TWO_PI); ctx.fillStyle = pal.groundInner; ctx.fill();
+    // Blit pre-baked 64-bit realm terrain disk in a single fast drawImage call!
+    ctx.drawImage(this.arenaCanvas, -horizonR, -horizonR, horizonR * 2, horizonR * 2);
 
     const span = TWO_PI / sectors;
     ctx.fillStyle = pal.groundAccent;
-    ctx.globalAlpha = 0.13;
+    ctx.globalAlpha = 0.11;
     for (let s = 0; s < sectors; s += 2) {
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, horizonR, s * span, (s + 1) * span); ctx.closePath(); ctx.fill();
     }
