@@ -68,30 +68,35 @@ export function blendPalettesInto(
   return out;
 }
 
-/**
- * Refines a pixel sprite grid into true 32-bit pixel art (2x EPX/Scale2x diagonal smoothing +
- * hue-shifted top-left specular rim highlights & lower-right ambient shading) with zero blur.
- * Pure function usable in both headless tests and startup pre-compilation.
- */
-export function refineGridTo32Bit(def: PixelSpriteDefinition): {
-  width: number;
-  height: number;
-  pixels: (string | null)[];
-} {
-  const srcH = def.grid.length;
-  const srcW = def.grid[0]?.length ?? 0;
+function gridToFlatPixels(def: PixelSpriteDefinition): { width: number; height: number; pixels: (string | null)[] } {
+  const height = def.grid.length;
+  const width = def.grid[0]?.length ?? 0;
+  const pixels: (string | null)[] = new Array(width * height).fill(null);
+  for (let y = 0; y < height; y++) {
+    const row = def.grid[y]!;
+    for (let x = 0; x < width; x++) {
+      const ch = row[x]!;
+      if (ch === '.' || ch === ' ') continue;
+      pixels[y * width + x] = def.palette[ch] ?? null;
+    }
+  }
+  return { width, height, pixels };
+}
+
+function runEpxScale2x(
+  srcW: number,
+  srcH: number,
+  src: (string | null)[],
+): { width: number; height: number; pixels: (string | null)[] } {
   const dstW = srcW * 2;
   const dstH = srcH * 2;
   const pixels: (string | null)[] = new Array(dstW * dstH).fill(null);
 
   const at = (x: number, y: number): string | null => {
     if (x < 0 || y < 0 || x >= srcW || y >= srcH) return null;
-    const ch = def.grid[y]![x]!;
-    if (ch === '.' || ch === ' ') return null;
-    return def.palette[ch] ?? null;
+    return src[y * srcW + x] ?? null;
   };
 
-  // Pass 1: Classic EPX / Scale2x pixel-art corner refinement (eliminates blocky 16-bit jaggies cleanly)
   for (let y = 0; y < srcH; y++) {
     for (let x = 0; x < srcW; x++) {
       const p = at(x, y);
@@ -121,103 +126,155 @@ export function refineGridTo32Bit(def: PixelSpriteDefinition): {
     }
   }
 
-  // Pass 2: 32-bit pixel shading pass (subtle warm top-left highlight & cool bottom-right depth on non-outline pixels)
-  const shaded: (string | null)[] = new Array(dstW * dstH).fill(null);
+  return { width: dstW, height: dstH, pixels };
+}
+
+function applyCelShading(
+  width: number,
+  height: number,
+  pixels: (string | null)[],
+  rich64Bit: boolean,
+): (string | null)[] {
+  const shaded: (string | null)[] = new Array(width * height).fill(null);
   const isDarkOutline = (hex: string | null | undefined): boolean => {
     if (!hex) return true;
     const { r, g, b } = parseHexRgb(hex);
     return r + g + b < 95;
   };
 
-  for (let y = 0; y < dstH; y++) {
-    for (let x = 0; x < dstW; x++) {
-      const col = pixels[y * dstW + x] ?? null;
+  const hiMain = rich64Bit ? 20 : 16;
+  const loMain = rich64Bit ? 18 : 16;
+  const hiSide = rich64Bit ? 11 : 9;
+  const loSide = rich64Bit ? 12 : 10;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const col = pixels[y * width + x] ?? null;
       if (!col) continue;
       if (isDarkOutline(col)) {
-        shaded[y * dstW + x] = col;
+        shaded[y * width + x] = col;
         continue;
       }
 
-      const up = y > 0 ? pixels[(y - 1) * dstW + x] : null;
-      const left = x > 0 ? pixels[y * dstW + (x - 1)] : null;
-      const down = y < dstH - 1 ? pixels[(y + 1) * dstW + x] : null;
-      const right = x < dstW - 1 ? pixels[y * dstW + (x + 1)] : null;
+      const up = y > 0 ? pixels[(y - 1) * width + x] : null;
+      const left = x > 0 ? pixels[y * width + (x - 1)] : null;
+      const down = y < height - 1 ? pixels[(y + 1) * width + x] : null;
+      const right = x < width - 1 ? pixels[y * width + (x + 1)] : null;
 
       const rgb = parseHexRgb(col);
-      // Warm sunlit bevel where a lit edge meets an outline or sky
       if (isDarkOutline(up) && !isDarkOutline(down)) {
-        shaded[y * dstW + x] = rgbToHex(rgb.r + 16, rgb.g + 14, rgb.b + 8);
+        // Warm sunlit specular top bevel
+        shaded[y * width + x] = rgbToHex(rgb.r + hiMain, rgb.g + hiMain - 2, rgb.b + Math.round(hiMain * 0.55));
       } else if (isDarkOutline(down) && !isDarkOutline(up)) {
         // Cool hue-shifted shadow at base edge
-        shaded[y * dstW + x] = rgbToHex(rgb.r - 16, rgb.g - 14, rgb.b - 6);
+        shaded[y * width + x] = rgbToHex(rgb.r - loMain, rgb.g - loMain + 2, rgb.b - Math.round(loMain * 0.42));
       } else if (isDarkOutline(left) && !isDarkOutline(right)) {
-        shaded[y * dstW + x] = rgbToHex(rgb.r + 9, rgb.g + 8, rgb.b + 5);
+        shaded[y * width + x] = rgbToHex(rgb.r + hiSide, rgb.g + hiSide - 1, rgb.b + Math.round(hiSide * 0.55));
       } else if (isDarkOutline(right) && !isDarkOutline(left)) {
-        shaded[y * dstW + x] = rgbToHex(rgb.r - 10, rgb.g - 9, rgb.b - 4);
-      } else if (((x + y) & 1) === 0 && y < dstH * 0.45) {
-        // Subtle 32-bit micro-luster dither on upper canopy/roof surfaces
-        shaded[y * dstW + x] = rgbToHex(rgb.r + 5, rgb.g + 5, rgb.b + 3);
+        shaded[y * width + x] = rgbToHex(rgb.r - loSide, rgb.g - loSide + 1, rgb.b - Math.round(loSide * 0.45));
+      } else if (rich64Bit && y > 1 && isDarkOutline(pixels[(y - 2) * width + x]) && y < height * 0.55) {
+        // 64-bit secondary inner rim-light falloff
+        shaded[y * width + x] = rgbToHex(rgb.r + 9, rgb.g + 8, rgb.b + 5);
+      } else if (rich64Bit && y < height - 2 && isDarkOutline(pixels[(y + 2) * width + x]) && y > height * 0.45) {
+        // 64-bit soft ambient occlusion step above base outline
+        shaded[y * width + x] = rgbToHex(rgb.r - 8, rgb.g - 7, rgb.b - 3);
+      } else if (((x + y) & 1) === 0 && y < height * 0.46) {
+        // Subtle upper-surface luster dither
+        shaded[y * width + x] = rgbToHex(rgb.r + 5, rgb.g + 5, rgb.b + 3);
       } else {
-        shaded[y * dstW + x] = col;
+        shaded[y * width + x] = col;
       }
     }
   }
 
-  return { width: dstW, height: dstH, pixels: shaded };
+  return shaded;
 }
 
 /**
- * Compiles a native pixel sprite (such as our handcrafted 32x32 wizards) directly to an offscreen canvas.
+ * Refines a pixel sprite grid 2x via EPX/Scale2x + cel-shading (32x32 wizards -> 64x64 64-bit art, 16x16 -> 32x32).
  */
-export function compilePixelSprite(def: PixelSpriteDefinition): HTMLCanvasElement {
-  const height = def.grid.length;
-  const width = def.grid[0]?.length ?? 0;
+export function refineGridTo32Bit(def: PixelSpriteDefinition): {
+  width: number;
+  height: number;
+  pixels: (string | null)[];
+} {
+  const base = gridToFlatPixels(def);
+  const pass1 = runEpxScale2x(base.width, base.height, base.pixels);
+  return {
+    width: pass1.width,
+    height: pass1.height,
+    pixels: applyCelShading(pass1.width, pass1.height, pass1.pixels, true),
+  };
+}
+
+/**
+ * Refines a 16x16 or 20x20 sprite grid 4x (two EPX/Scale2x passes + rich 64-bit rim lighting & ambient occlusion)
+ * into razor-sharp 64x64 or 80x80 64-bit pixel art with zero blur.
+ */
+export function refineGridTo64Bit(def: PixelSpriteDefinition): {
+  width: number;
+  height: number;
+  pixels: (string | null)[];
+} {
+  const base = gridToFlatPixels(def);
+  const pass1 = runEpxScale2x(base.width, base.height, base.pixels);
+  const pass2 = runEpxScale2x(pass1.width, pass1.height, pass1.pixels);
+  return {
+    width: pass2.width,
+    height: pass2.height,
+    pixels: applyCelShading(pass2.width, pass2.height, pass2.pixels, true),
+  };
+}
+
+function renderPixelsToCanvas(width: number, height: number, pixels: (string | null)[]): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
-    for (let y = 0; y < height; y++) {
-      const row = def.grid[y]!;
-      for (let x = 0; x < row.length; x++) {
-        const ch = row[x]!;
-        if (ch === '.' || ch === ' ') continue;
-        const color = def.palette[ch];
-        if (color) {
-          ctx.fillStyle = color;
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-    }
+  if (!ctx || width === 0 || height === 0) return canvas;
+
+  const img = ctx.createImageData(width, height);
+  const data = img.data;
+  for (let i = 0; i < pixels.length; i++) {
+    const hex = pixels[i];
+    if (!hex) continue;
+    const rgb = parseHexRgb(hex);
+    const off = i * 4;
+    data[off] = rgb.r;
+    data[off + 1] = rgb.g;
+    data[off + 2] = rgb.b;
+    data[off + 3] = 255;
   }
+  ctx.putImageData(img, 0, 0);
   return canvas;
 }
 
 /**
- * Compiles a landscape tile/prop sprite into a pre-baked 32-bit pixel-art canvas (32x32 for wall props, 40x40 for landmarks).
+ * Compiles a native pixel sprite directly to an offscreen canvas.
+ */
+export function compilePixelSprite(def: PixelSpriteDefinition): HTMLCanvasElement {
+  const { width, height, pixels } = gridToFlatPixels(def);
+  return renderPixelsToCanvas(width, height, pixels);
+}
+
+/**
+ * Compiles a pixel sprite via 1x EPX + 64-bit cel-shading (32x32 spellcasters -> 64x64 64-bit canvases).
  */
 export function compileRefined32BitSprite(def: PixelSpriteDefinition): HTMLCanvasElement {
   const { width, height, pixels } = refineGridTo32Bit(def);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const color = pixels[y * width + x];
-        if (color) {
-          ctx.fillStyle = color;
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-    }
-  }
-  return canvas;
+  return renderPixelsToCanvas(width, height, pixels);
 }
 
 /**
- * Pre-compiles and caches all stage 32-bit pixel-art atlases by stageId for zero-allocation 144fps+ rendering.
+ * Compiles a 16x16 or 20x20 sprite via 2x EPX + rich 64-bit cel-shading into 64x64 or 80x80 offscreen canvases.
+ */
+export function compileRefined64BitSprite(def: PixelSpriteDefinition): HTMLCanvasElement {
+  const { width, height, pixels } = refineGridTo64Bit(def);
+  return renderPixelsToCanvas(width, height, pixels);
+}
+
+/**
+ * Pre-compiles and caches all stage 64-bit pixel-art atlases by stageId for zero-allocation 144fps+ rendering.
  */
 export class StageSpriteAtlas {
   private readonly cache = new Map<string, CompiledStageSprites>();
@@ -238,14 +295,14 @@ export class StageSpriteAtlas {
     let compiled = this.cache.get(stage.id);
     if (!compiled) {
       compiled = {
-        // Refine 16x16 props -> crisp 32x32 32-bit pixel sprites, 10x10 posts -> 20x20, 20x20 landmarks -> 40x40!
-        wallProps: stage.art.wallProps.map(compileRefined32BitSprite),
-        dividerPost: compileRefined32BitSprite(stage.art.dividerPost),
+        // 64-bit refinement: 16x16 props -> 64x64, 10x10 posts -> 40x40, 20x20 landmarks -> 80x80, 7x7 ground -> 14x14!
+        wallProps: stage.art.wallProps.map(compileRefined64BitSprite),
+        dividerPost: compileRefined64BitSprite(stage.art.dividerPost),
         landmarkFrames: [
-          compileRefined32BitSprite(stage.art.landmarkFrames[0]),
-          compileRefined32BitSprite(stage.art.landmarkFrames[1]),
+          compileRefined64BitSprite(stage.art.landmarkFrames[0]),
+          compileRefined64BitSprite(stage.art.landmarkFrames[1]),
         ],
-        groundProps: stage.art.groundProps.map(compilePixelSprite),
+        groundProps: stage.art.groundProps.map(compileRefined32BitSprite),
       };
       this.cache.set(stage.id, compiled);
     }

@@ -17,7 +17,7 @@ import type {
 } from '../core/types';
 import { TWO_PI, getSectorArc } from '../math/polar';
 import { CreatureSpriteBank } from './creatures';
-import { StageSpriteAtlas, blendPalettesInto, compileRefined32BitSprite, parseHexRgb } from './pixelCompiler';
+import { StageSpriteAtlas, blendPalettesInto, compileRefined64BitSprite, parseHexRgb } from './pixelCompiler';
 import { AdventurerSpriteBank, type AdventurerFrameKey } from './sprite';
 
 interface AmbientParticle {
@@ -51,7 +51,7 @@ interface FireVisualTheme {
 
 const PARTICLE_COUNT = 34;
 const GROUND_PROP_COUNT = 28;
-const VIRTUAL_PIXEL_HEIGHT = 440;
+const VIRTUAL_PIXEL_HEIGHT = 640;
 
 const FIRE_THEMES: Record<FireballElement, FireVisualTheme> = {
   red: {
@@ -105,7 +105,7 @@ function fillArcBand(
 }
 
 /**
- * High-performance (144fps+) circular 32-bit virtual pixel-buffer Canvas 2D renderer.
+ * High-performance (144fps+) circular 64-bit virtual pixel-buffer Canvas 2D renderer.
  */
 export class CanvasRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -124,12 +124,12 @@ export class CanvasRenderer {
   private readonly sortedCreaturesScratch: CreatureEntity[] = [];
   private readonly activePalette: BiomePalette;
 
-  private virtualWidth = 604;
+  private virtualWidth = 880;
   private virtualHeight = VIRTUAL_PIXEL_HEIGHT;
-  private centerX = 302;
-  private centerY = 178;
-  private portalRadiusPx = 148;
-  private worldScale = 0.36;
+  private centerX = 440;
+  private centerY = 342;
+  private portalRadiusPx = 265;
+  private worldScale = 0.62;
 
   private groundScrollOffset = 0;
   private animClock = 0;
@@ -155,7 +155,7 @@ export class CanvasRenderer {
       const palette = FIREBALL_PALETTES[el];
       const def0: PixelSpriteDefinition = { palette, grid: FIREBALL_GRIDS[0] };
       const def1: PixelSpriteDefinition = { palette, grid: FIREBALL_GRIDS[1] };
-      return [compileRefined32BitSprite(def0), compileRefined32BitSprite(def1)];
+      return [compileRefined64BitSprite(def0), compileRefined64BitSprite(def1)];
     };
     this.fireballFrames = { red: compileFire('red'), green: compileFire('green') };
 

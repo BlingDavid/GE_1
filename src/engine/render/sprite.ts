@@ -1,5 +1,5 @@
 import type { AdventurerSkin, PixelSpriteDefinition } from '../core/types';
-import { compilePixelSprite } from './pixelCompiler';
+import { compileRefined32BitSprite } from './pixelCompiler';
 
 export type AdventurerFrameKey = 'run0' | 'run1' | 'run2' | 'run3' | 'hit';
 
@@ -201,7 +201,7 @@ export class AdventurerSpriteBank {
       const def = SKIN_DEFINITIONS[skin];
       sheet = {} as Record<AdventurerFrameKey, HTMLCanvasElement>;
       for (const key of FRAME_KEYS) {
-        sheet[key] = compilePixelSprite({ grid: def.frames[key], palette: def.palette });
+        sheet[key] = compileRefined32BitSprite({ grid: def.frames[key], palette: def.palette });
       }
       this.cache.set(skin, sheet);
     }

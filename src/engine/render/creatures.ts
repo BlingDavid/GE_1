@@ -1,5 +1,5 @@
 import type { CreatureKind, PixelSpriteDefinition } from '../core/types';
-import { compileRefined32BitSprite } from './pixelCompiler';
+import { compileRefined64BitSprite } from './pixelCompiler';
 
 const GOBLIN_PALETTE: Record<string, string> = {
   O: '#141a10',
@@ -355,7 +355,7 @@ export function getAllCreatureSpriteDefinitions(): Record<string, PixelSpriteDef
 }
 
 /**
- * Pre-compiled 32-bit pixel-art medieval bestiary bank (32x32 creatures, 40x40 Crimson Dragon).
+ * Pre-compiled 64-bit pixel-art medieval bestiary bank (64x64 creatures, 80x80 Crimson Dragon).
  */
 export class CreatureSpriteBank {
   private readonly cache = new Map<CreatureKind, readonly [HTMLCanvasElement, HTMLCanvasElement]>();
@@ -366,8 +366,8 @@ export class CreatureSpriteBank {
       const palette = PALETTES[kind];
       const [g0, g1] = CREATURE_GRIDS[kind];
       pair = [
-        compileRefined32BitSprite({ palette, grid: g0 }),
-        compileRefined32BitSprite({ palette, grid: g1 }),
+        compileRefined64BitSprite({ palette, grid: g0 }),
+        compileRefined64BitSprite({ palette, grid: g1 }),
       ];
       this.cache.set(kind, pair);
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LANDSCAPE_BIOMES } from '../src/game/biomes';
 import { getAllCreatureSpriteDefinitions } from '../src/engine/render/creatures';
-import { refineGridTo32Bit } from '../src/engine/render/pixelCompiler';
+import { refineGridTo32Bit, refineGridTo64Bit } from '../src/engine/render/pixelCompiler';
 import { getAllCharacterSpriteDefinitions } from '../src/engine/render/sprite';
 import type { PixelSpriteDefinition } from '../src/engine/core/types';
 
@@ -26,7 +26,7 @@ function assertValidSpriteGrid(name: string, def: PixelSpriteDefinition, expecte
   }
 }
 
-describe('32-bit medieval pixel-art landscape, character, & creature atlas integrity', () => {
+describe('64-bit medieval pixel-art landscape, character, & creature atlas integrity', () => {
   it('verifies all 5 realms have 5 progressive stages (25 stages total), monotonic maze difficulty, and valid pixel grids', () => {
     expect(LANDSCAPE_BIOMES.length).toBe(5);
 
@@ -67,37 +67,40 @@ describe('32-bit medieval pixel-art landscape, character, & creature atlas integ
     }
   });
 
-  it('verifies both 32x32 Spellcaster skins (Master Wizard & Elder Witch) are well-formed 32x32 pixel art', () => {
+  it('verifies both Spellcaster skins (Master Wizard & Elder Witch) refine cleanly to 64x64 64-bit pixel art', () => {
     const defs = getAllCharacterSpriteDefinitions();
     expect(Object.keys(defs).length).toBe(10);
 
     for (const [name, def] of Object.entries(defs)) {
       assertValidSpriteGrid(name, def, 32);
+      const refined = refineGridTo32Bit(def);
+      expect(refined.width).toBe(64);
+      expect(refined.height).toBe(64);
     }
   });
 
-  it('verifies all 6 medieval siege creature archetypes (12 animated frames) are valid and refine cleanly to 32-bit art', () => {
+  it('verifies all 6 medieval siege creature archetypes (12 animated frames) refine cleanly to 64x64 & 80x80 64-bit art', () => {
     const defs = getAllCreatureSpriteDefinitions();
     expect(Object.keys(defs).length).toBe(12);
 
     for (const [name, def] of Object.entries(defs)) {
       const expected = name.includes('dragon') ? 20 : 16;
       assertValidSpriteGrid(name, def, expected);
-      const refined = refineGridTo32Bit(def);
-      expect(refined.width).toBe(expected * 2);
-      expect(refined.height).toBe(expected * 2);
+      const refined = refineGridTo64Bit(def);
+      expect(refined.width).toBe(expected * 4);
+      expect(refined.height).toBe(expected * 4);
     }
   });
 
-  it('refines 16x16 landscape props into crisp 32x32 32-bit pixel art and 20x20 landmarks into 40x40', () => {
+  it('refines 16x16 landscape props into crisp 64x64 64-bit pixel art and 20x20 landmarks into 80x80', () => {
     const firstStage = LANDSCAPE_BIOMES[0]!.stages[0]!;
-    const refinedWall = refineGridTo32Bit(firstStage.art.wallProps[0]!);
-    expect(refinedWall.width).toBe(32);
-    expect(refinedWall.height).toBe(32);
+    const refinedWall = refineGridTo64Bit(firstStage.art.wallProps[0]!);
+    expect(refinedWall.width).toBe(64);
+    expect(refinedWall.height).toBe(64);
     expect(refinedWall.pixels.some((p) => p !== null && /^#[0-9a-fA-F]{6}$/.test(p))).toBe(true);
 
-    const refinedLandmark = refineGridTo32Bit(firstStage.art.landmarkFrames[0]);
-    expect(refinedLandmark.width).toBe(40);
-    expect(refinedLandmark.height).toBe(40);
+    const refinedLandmark = refineGridTo64Bit(firstStage.art.landmarkFrames[0]);
+    expect(refinedLandmark.width).toBe(80);
+    expect(refinedLandmark.height).toBe(80);
   });
 });
