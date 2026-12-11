@@ -6,9 +6,11 @@ import {
   computeSafeRingSpacing,
   isTransitionReachable,
 } from '../src/engine/maze/generator';
+import { CREATURE_FORMATIONS, CreatureWaveDirector } from '../src/engine/maze/creatures';
 import { buildFunnelPattern } from '../src/engine/maze/patterns';
-import { circularSectorDistance } from '../src/engine/math/polar';
+import { angularDistance, circularSectorDistance } from '../src/engine/math/polar';
 import { LANDSCAPE_BIOMES } from '../src/game/biomes';
+import { MONSTER_SIEGE } from '../src/game/landscapes/monsterSiege';
 
 describe('SeededRandom & MazeDirector', () => {
   it('produces identical sequences for identical seeds', () => {
@@ -121,6 +123,51 @@ describe('SeededRandom & MazeDirector', () => {
         for (const openSector of midOpen) {
           expect(circularSectorDistance(openSector, chunk.exitSector, sectorCount)).toBeLessThanOrEqual(1);
         }
+      }
+    }
+  });
+
+  it('spawns all 6 synchronized Monster Siege formations (lines, columns, wedges, pincers, spirals, cross) with guaranteed safe lanes', () => {
+    const director = new CreatureWaveDirector({
+      playerOrbitRadius: 68,
+      playerAngularSpeed: 6.4,
+      seed: 1337,
+    });
+    const stage = MONSTER_SIEGE.stages[0]!;
+    const waves = CREATURE_FORMATIONS.map(() => director.generateNextWave(stage, 145, 420));
+
+    // Opening 6 waves showcase every distinct formation once
+    expect(waves.map((w) => w.formation)).toEqual([...CREATURE_FORMATIONS]);
+
+    // 1. phalanx_line: all monsters march at identical radius and identical speed in unison
+    const phalanx = waves[0]!;
+    expect(phalanx.creatures.length).toBeGreaterThanOrEqual(5);
+    const firstDist = phalanx.creatures[0]!.distance;
+    const firstSpeed = phalanx.creatures[0]!.speedMul;
+    for (const c of phalanx.creatures) {
+      expect(c.distance).toBe(firstDist);
+      expect(c.speedMul).toBe(firstSpeed);
+      expect(c.weaveAmp).toBe(0);
+    }
+
+    // 2. charge_column: monsters line up directly behind each other on shared radial rays
+    const column = waves[1]!;
+    const uniqueColumnAngles = new Set(column.creatures.map((c) => c.angle.toFixed(4)));
+    expect(uniqueColumnAngles.size).toBeGreaterThanOrEqual(2);
+    expect(column.creatures.length).toBeGreaterThanOrEqual(uniqueColumnAngles.size * 3);
+
+    // 3. spear_wedge: single vanguard tip at front (420) followed by symmetric pairs behind
+    const wedge = waves[2]!;
+    const minDist = Math.min(...wedge.creatures.map((c) => c.distance));
+    const frontUnits = wedge.creatures.filter((c) => Math.abs(c.distance - minDist) < 0.01);
+    expect(frontUnits.length).toBe(1);
+    expect(wedge.creatures.length).toBeGreaterThanOrEqual(5);
+
+    // Every single monster across all 6 formations stays clear of the guaranteed safe corridor
+    for (const wave of waves) {
+      expect(wave.creatures.length).toBeGreaterThanOrEqual(5);
+      for (const c of wave.creatures) {
+        expect(angularDistance(c.angle, wave.safeAngle)).toBeGreaterThan(0.6);
       }
     }
   });
