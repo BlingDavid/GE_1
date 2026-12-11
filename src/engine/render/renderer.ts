@@ -335,34 +335,53 @@ export class CanvasRenderer {
     actx.closePath();
     actx.clip();
 
-    // Base rich radial terrain fill
+    // Base rich radial terrain fill harmonized to stage palette
     actx.fillStyle = pal.groundOuter;
     actx.fillRect(0, 0, size, size);
     actx.beginPath();
-    actx.arc(half, half, half * 0.72, 0, TWO_PI);
+    actx.arc(half, half, half * 0.74, 0, TWO_PI);
     actx.fillStyle = pal.groundInner;
     actx.fill();
 
     // Blend overhead center crop of the realm's 64-bit diorama art into the rotating arena floor
     const bgImg = this.getLoadedBg(biomeId);
     if (bgImg) {
-      const crop = Math.min(bgImg.naturalWidth, bgImg.naturalHeight);
+      const crop = Math.min(bgImg.naturalWidth, bgImg.naturalHeight) * 0.92;
       const sx = (bgImg.naturalWidth - crop) * 0.5;
-      const sy = (bgImg.naturalHeight - crop) * 0.5;
+      const sy = (bgImg.naturalHeight - crop) * 0.52;
       actx.imageSmoothingEnabled = false;
-      actx.globalAlpha = 0.42;
+      actx.globalAlpha = 0.36;
       actx.drawImage(bgImg, sx, sy, crop, crop, 0, 0, size, size);
       actx.globalAlpha = 1;
 
-      // Stage-tinted radial contrast wash so sprites, monsters, & spells pop with high readability
-      const innerRgb = parseHexRgb(pal.groundInner.startsWith('#') ? pal.groundInner : '#24301f');
-      const outerRgb = parseHexRgb(pal.groundOuter.startsWith('#') ? pal.groundOuter : '#161f14');
-      const wash = actx.createRadialGradient(half, half, size * 0.08, half, half, half);
-      wash.addColorStop(0, `rgba(${innerRgb.r},${innerRgb.g},${innerRgb.b},0.62)`);
-      wash.addColorStop(0.68, `rgba(${innerRgb.r},${innerRgb.g},${innerRgb.b},0.52)`);
-      wash.addColorStop(1, `rgba(${outerRgb.r},${outerRgb.g},${outerRgb.b},0.68)`);
+      // Rich stage-tinted courtyard wash + soft recessed rim vignette so monsters pop cleanly
+      const innerRgb = parseHexRgb(pal.groundInner.startsWith('#') ? pal.groundInner : '#2e2924');
+      const outerRgb = parseHexRgb(pal.groundOuter.startsWith('#') ? pal.groundOuter : '#1c1917');
+      const fogRgb = parseHexRgb(pal.horizonFog.startsWith('#') ? pal.horizonFog : '#141210');
+      const wash = actx.createRadialGradient(half, half, size * 0.06, half, half, half);
+      wash.addColorStop(0, `rgba(${innerRgb.r},${innerRgb.g},${innerRgb.b},0.68)`);
+      wash.addColorStop(0.58, `rgba(${innerRgb.r},${innerRgb.g},${innerRgb.b},0.60)`);
+      wash.addColorStop(0.86, `rgba(${outerRgb.r},${outerRgb.g},${outerRgb.b},0.74)`);
+      wash.addColorStop(1, `rgba(${fogRgb.r},${fogRgb.g},${fogRgb.b},0.88)`);
       actx.fillStyle = wash;
       actx.fillRect(0, 0, size, size);
+    }
+
+    // Subtle 64-bit medieval cobblestone / battlefield earth texture grain baked once per stage
+    actx.fillStyle = 'rgba(255, 242, 214, 0.045)';
+    for (let ring = 44; ring < half - 14; ring += 34) {
+      const stones = Math.floor((TWO_PI * ring) / 26);
+      for (let i = 0; i < stones; i++) {
+        const a = (i / stones) * TWO_PI + (ring % 2) * 0.14;
+        const hash = Math.abs(Math.sin(ring * 12.9898 + i * 78.233) * 43758.5453) % 1;
+        if (hash < 0.38) continue;
+        const px = Math.round(half + Math.cos(a) * ring);
+        const py = Math.round(half + Math.sin(a) * ring);
+        const sw = hash > 0.72 ? 7 : 5;
+        const sh = hash > 0.65 ? 5 : 4;
+        actx.fillStyle = hash > 0.68 ? 'rgba(255, 242, 214, 0.055)' : 'rgba(8, 6, 12, 0.12)';
+        actx.fillRect(px - sw * 0.5, py - sh * 0.5, sw, sh);
+      }
     }
 
     actx.restore();
@@ -404,7 +423,7 @@ export class CanvasRenderer {
     ctx.rotate(snapshot.worldAngle);
 
     const horizonWorldR = this.config.spawnRadius * 1.02;
-    this.drawCircularLandscape(ctx, snapshot.biome.sectors, pal, horizonWorldR);
+    this.drawCircularLandscape(ctx, snapshot.biome.sectors, pal, horizonWorldR, snapshot.biome.mode === 'creatures');
     this.drawGroundScatterProps(ctx, snapshot.stage);
 
     for (let i = 0; i < snapshot.dividers.length; i++) {
@@ -443,7 +462,9 @@ export class CanvasRenderer {
       this.sortedCreaturesScratch[j + 1] = cur;
     }
     const isChilled = snapshot.abilities.frostSlowSec > 0;
-    for (let i = 0; i < creatureCount; i++) this.drawCreature(ctx, this.sortedCreaturesScratch[i]!, isChilled);
+    for (let i = 0; i < creatureCount; i++) {
+      this.drawCreature(ctx, this.sortedCreaturesScratch[i]!, isChilled, snapshot.worldAngle);
+    }
 
     for (let i = 0; i < snapshot.frostWaves.length; i++) this.drawFrostNova(ctx, snapshot.frostWaves[i]!);
     for (let i = 0; i < snapshot.explosions.length; i++) this.drawWallExplosion(ctx, snapshot.explosions[i]!);
@@ -451,7 +472,9 @@ export class CanvasRenderer {
     for (let i = 0; i < snapshot.lightningBolts.length; i++) this.drawLightningBolt(ctx, snapshot.lightningBolts[i]!);
 
     this.drawCircularCentralHub(ctx, snapshot.stage, pal, snapshot.beatPulse);
-    for (let i = 0; i < snapshot.dashGhosts.length; i++) this.drawDashGhost(ctx, snapshot.dashGhosts[i]!, snapshot.player.skin);
+    for (let i = 0; i < snapshot.dashGhosts.length; i++) {
+      this.drawDashGhost(ctx, snapshot.dashGhosts[i]!, snapshot.player.skin, snapshot.worldAngle);
+    }
     this.drawAdventurer(ctx, snapshot, pal);
     this.drawAmbientParticles(ctx, snapshot.stage.ambientParticle, pal.particleColor, pal.particleAltColor);
 
@@ -483,21 +506,27 @@ export class CanvasRenderer {
     }
   }
 
-  private drawCircularLandscape(ctx: CanvasRenderingContext2D, sectors: number, pal: BiomePalette, horizonR: number): void {
+  private drawCircularLandscape(
+    ctx: CanvasRenderingContext2D,
+    sectors: number,
+    pal: BiomePalette,
+    horizonR: number,
+    isCreatureArena: boolean,
+  ): void {
     // Blit pre-baked 64-bit realm terrain disk in a single fast drawImage call!
     ctx.drawImage(this.arenaCanvas, -horizonR, -horizonR, horizonR * 2, horizonR * 2);
 
     const span = TWO_PI / sectors;
     ctx.fillStyle = pal.groundAccent;
-    ctx.globalAlpha = 0.11;
+    ctx.globalAlpha = isCreatureArena ? 0.045 : 0.09;
     for (let s = 0; s < sectors; s += 2) {
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, horizonR, s * span, (s + 1) * span); ctx.closePath(); ctx.fill();
     }
 
     ctx.strokeStyle = pal.groundAccent;
-    ctx.globalAlpha = 0.32;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 10]);
+    ctx.globalAlpha = isCreatureArena ? 0.14 : 0.28;
+    ctx.lineWidth = isCreatureArena ? 1.5 : 2;
+    ctx.setLineDash([6, 12]);
     for (let s = 0; s < sectors; s++) {
       const c = Math.cos(s * span), sn = Math.sin(s * span);
       ctx.beginPath();
@@ -508,9 +537,10 @@ export class CanvasRenderer {
     ctx.setLineDash([]);
 
     // Rushing concentric circular terrain contours
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.6;
     for (let r = this.config.coreRadius + (58 - this.groundScrollOffset); r < horizonR; r += 58) {
-      ctx.globalAlpha = Math.max(0.06, Math.min(0.28, (r - this.config.coreRadius) / 260));
+      const baseAlpha = isCreatureArena ? 0.15 : 0.24;
+      ctx.globalAlpha = Math.max(0.04, Math.min(baseAlpha, (r - this.config.coreRadius) / 280));
       ctx.beginPath(); ctx.arc(0, 0, r, 0, TWO_PI); ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -618,6 +648,7 @@ export class CanvasRenderer {
   private drawAdventurer(ctx: CanvasRenderingContext2D, snapshot: SimulationSnapshot, pal: BiomePalette): void {
     const { player } = snapshot;
     const orbitR = this.config.playerOrbitRadius;
+    const isCreatureMode = snapshot.biome.mode === 'creatures';
 
     for (let i = 1; i < player.trail.length; i++) {
       const a = player.trail[i]!;
@@ -629,19 +660,40 @@ export class CanvasRenderer {
     }
     ctx.globalAlpha = 1;
 
+    // Subtle radial Fireball aim chevron outside the wizard so outward aim is crystal-clear
+    const aimR = orbitR + 20;
+    const aimColor = player.skin === 'elder_witch' ? '#7dff78' : '#ffb85c';
+    ctx.save();
+    ctx.translate(Math.cos(player.angle) * aimR, Math.sin(player.angle) * aimR);
+    ctx.rotate(player.angle);
+    ctx.fillStyle = aimColor;
+    ctx.globalAlpha = 0.78;
+    ctx.beginPath();
+    ctx.moveTo(6, 0);
+    ctx.lineTo(-2, -4.5);
+    ctx.lineTo(-2, 4.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
     const frameKey: AdventurerFrameKey = !player.alive ? 'hit' : (`run${Math.floor(player.animTime) % 4}` as AdventurerFrameKey);
     const sprite = this.spriteBank.getFrame(frameKey, player.skin);
-    const sz = 30;
+    const sz = isCreatureMode ? 36 : 32;
     const invulnBlink = player.invulnSec > 0 && Math.floor(this.animClock * 22) % 2 === 0;
 
     ctx.save();
     ctx.translate(Math.cos(player.angle) * orbitR, Math.sin(player.angle) * orbitR);
-    ctx.rotate(player.angle + Math.PI * 0.5);
+    if (isCreatureMode) {
+      // Stand upright in screen space alongside the upright 64-bit medieval monsters
+      ctx.rotate(-snapshot.worldAngle);
+    } else {
+      ctx.rotate(player.angle + Math.PI * 0.5);
+    }
 
     // Golden Arcane Aegis ward ring when shielded
     if (snapshot.abilities.hasAegisShield) {
       ctx.beginPath();
-      ctx.arc(0, 0, 17, 0, TWO_PI);
+      ctx.arc(0, 0, sz * 0.55, 0, TWO_PI);
       ctx.strokeStyle = '#ffd85c';
       ctx.lineWidth = 2.6;
       ctx.stroke();
@@ -649,29 +701,50 @@ export class CanvasRenderer {
       ctx.fill();
     }
 
-    ctx.beginPath(); ctx.arc(0, 1, 11.5, 0, TWO_PI); ctx.fillStyle = 'rgba(255, 250, 224, 0.16)'; ctx.fill();
-    ctx.fillStyle = 'rgba(12, 10, 18, 0.58)'; ctx.fillRect(-8, sz * 0.34, 16, 4);
+    // Soft grounded shadow under feet
+    ctx.beginPath();
+    ctx.ellipse(0, sz * 0.36, sz * 0.34, sz * 0.12, 0, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(8, 6, 14, 0.62)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(0, 1, sz * 0.38, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(255, 250, 224, 0.14)';
+    ctx.fill();
+
     if (invulnBlink) ctx.globalAlpha = 0.42;
-    if (player.facing < 0) ctx.scale(-1, 1);
+    if (isCreatureMode) {
+      // Face outward toward oncoming monsters on the side the wizard is aiming
+      const screenAngle = player.angle + snapshot.worldAngle;
+      if (Math.cos(screenAngle) < 0) ctx.scale(-1, 1);
+    } else if (player.facing < 0) {
+      ctx.scale(-1, 1);
+    }
     ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
     ctx.restore();
   }
 
-  private drawDashGhost(ctx: CanvasRenderingContext2D, ghost: DashAfterimage, skin: SimulationSnapshot['player']['skin']): void {
+  private drawDashGhost(
+    ctx: CanvasRenderingContext2D,
+    ghost: DashAfterimage,
+    skin: SimulationSnapshot['player']['skin'],
+    worldAngle = 0,
+  ): void {
     const fade = 1 - Math.min(1, ghost.ageSec / ghost.durationSec);
     const orbitR = this.config.playerOrbitRadius;
     const sprite = this.spriteBank.getFrame('run1', skin);
-    const sz = 28;
+    const sz = 32;
 
     ctx.save();
     ctx.translate(Math.cos(ghost.angle) * orbitR, Math.sin(ghost.angle) * orbitR);
-    ctx.rotate(ghost.angle + Math.PI * 0.5);
+    ctx.rotate(-worldAngle);
     ctx.globalAlpha = fade * 0.48;
     ctx.beginPath();
-    ctx.arc(0, 0, 13, 0, TWO_PI);
+    ctx.arc(0, 0, 14, 0, TWO_PI);
     ctx.fillStyle = ghost.element === 'green' ? '#63ff91' : '#7ae8ff';
     ctx.fill();
     ctx.globalAlpha = fade * 0.65;
+    if (Math.cos(ghost.angle + worldAngle) < 0) ctx.scale(-1, 1);
     ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
     ctx.restore();
   }
@@ -784,48 +857,79 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawCreature(ctx: CanvasRenderingContext2D, creature: CreatureEntity, isChilled: boolean): void {
+  private drawCreature(
+    ctx: CanvasRenderingContext2D,
+    creature: CreatureEntity,
+    isChilled: boolean,
+    worldAngle: number,
+  ): void {
     const r = creature.distance;
     if (r > this.config.spawnRadius * 1.04 || r < this.config.coreRadius * 0.48) return;
 
-    const animSpeed = (creature.kind === 'shadow_bat' ? 9 : creature.kind === 'dragon' ? 5.5 : 6.5) * (isChilled ? 0.55 : 1);
-    const frameIdx = (Math.floor(creature.animTime * animSpeed) % 2) as 0 | 1;
+    const baseFps =
+      creature.kind === 'shadow_bat'
+        ? 10.5
+        : creature.kind === 'goblin'
+          ? 9.0
+          : creature.kind === 'skeleton'
+            ? 7.5
+            : creature.kind === 'dragon'
+              ? 7.0
+              : 6.5;
+    const animSpeed = baseFps * (isChilled ? 0.5 : 1);
+    const frameIdx = (Math.floor(creature.animTime * animSpeed) % 4) as 0 | 1 | 2 | 3;
     const sprite = this.creatureSprites.getFrame(creature.kind, frameIdx);
     const sz = creature.renderSize;
 
     const px = Math.cos(creature.angle) * r;
     const py = Math.sin(creature.angle) * r;
+    const screenAngle = creature.angle + worldAngle;
+    const isFlying = creature.kind === 'shadow_bat' || creature.kind === 'dragon';
 
     ctx.save();
     ctx.translate(px, py);
-    // Rotate so the creature's front/head/weapons face INWARD toward the center wizard
-    ctx.rotate(creature.angle + Math.PI * 0.5);
+    // Keep every monster UPRIGHT in screen space so its silhouette is instantly recognizable!
+    ctx.rotate(-worldAngle);
 
-    // Chilled frost ring or elite menacing aura
+    // Grounded elliptical contact shadow anchored cleanly to the courtyard floor
+    const shadowY = isFlying ? sz * 0.44 : sz * 0.36;
+    const shadowRx = isFlying ? sz * 0.3 : sz * 0.36;
+    const shadowRy = isFlying ? sz * 0.1 : sz * 0.13;
+    ctx.beginPath();
+    ctx.ellipse(0, shadowY, shadowRx, shadowRy, 0, 0, TWO_PI);
+    ctx.fillStyle = isFlying ? 'rgba(6, 4, 10, 0.44)' : 'rgba(6, 4, 10, 0.64)';
+    ctx.fill();
+
+    // Subtle ground aura for Frost slow or elite monsters (Crimson Dragon & Dark Knight)
     if (isChilled) {
       ctx.beginPath();
-      ctx.arc(0, 1, sz * 0.42, 0, TWO_PI);
+      ctx.ellipse(0, shadowY - 2, sz * 0.44, sz * 0.22, 0, 0, TWO_PI);
       ctx.fillStyle = 'rgba(112, 226, 255, 0.28)';
       ctx.fill();
     } else if (creature.kind === 'dragon') {
       ctx.beginPath();
-      ctx.arc(0, 2, sz * 0.42, 0, TWO_PI);
-      ctx.fillStyle = 'rgba(255, 102, 42, 0.24)';
+      ctx.arc(0, 2, sz * 0.44, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(255, 110, 42, 0.22)';
       ctx.fill();
     } else if (creature.kind === 'dark_knight') {
       ctx.beginPath();
-      ctx.arc(0, 1, sz * 0.36, 0, TWO_PI);
-      ctx.fillStyle = 'rgba(230, 41, 57, 0.2)';
+      ctx.ellipse(0, shadowY - 2, sz * 0.4, sz * 0.18, 0, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(230, 41, 57, 0.26)';
       ctx.fill();
     }
 
-    // Crisp pixel ground shadow
-    ctx.fillStyle = 'rgba(10, 7, 14, 0.56)';
-    ctx.fillRect(-sz * 0.3, sz * 0.28, sz * 0.6, Math.max(3.5, sz * 0.13));
+    // Flip horizontally so monsters on the right half face LEFT toward the center wizard, and vice versa!
+    const faceLeft = Math.cos(screenAngle) > 0;
+    const strideWave = Math.sin(creature.animTime * animSpeed * 1.55);
+    const bobY = isFlying ? strideWave * 3.6 - 3 : -Math.abs(strideWave) * 2.8;
+    const tilt = isFlying ? strideWave * 0.06 : strideWave * 0.05;
+    const stretchY = isFlying ? 1 : 1 + Math.abs(strideWave) * 0.05;
+    const stretchX = isFlying ? 1 : 1 - Math.abs(strideWave) * 0.03;
 
-    // Lively bob/tilt as the creature charges inward
-    const bobY = Math.sin(creature.animTime * animSpeed * 1.8) * 1.8;
-    ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5 + bobY, sz, sz);
+    ctx.translate(0, bobY);
+    ctx.rotate(faceLeft ? -tilt : tilt);
+    ctx.scale((faceLeft ? -1 : 1) * stretchX, stretchY);
+    ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
     ctx.restore();
   }
 

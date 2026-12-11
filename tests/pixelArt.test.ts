@@ -79,9 +79,9 @@ describe('64-bit medieval pixel-art landscape, character, & creature atlas integ
     }
   });
 
-  it('verifies all 6 medieval siege creature archetypes (12 animated frames) refine cleanly to 64x64 & 80x80 64-bit art', () => {
+  it('verifies all 6 medieval siege creature archetypes (24 animated frames) refine cleanly to 64x64 & 80x80 64-bit art', () => {
     const defs = getAllCreatureSpriteDefinitions();
-    expect(Object.keys(defs).length).toBe(12);
+    expect(Object.keys(defs).length).toBe(24);
 
     for (const [name, def] of Object.entries(defs)) {
       const expected = name.includes('dragon') ? 20 : 16;
