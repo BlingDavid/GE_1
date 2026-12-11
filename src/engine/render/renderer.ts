@@ -1,5 +1,4 @@
 import type {
-  AmbientParticleKind,
   BiomePalette,
   CreatureEntity,
   DashAfterimage,
@@ -19,15 +18,6 @@ import { TWO_PI, getSectorArc } from '../math/polar';
 import { CreatureSpriteBank } from './creatures';
 import { StageSpriteAtlas, blendPalettesInto, compileRefined64BitSprite, parseHexRgb } from './pixelCompiler';
 import { AdventurerSpriteBank, type AdventurerFrameKey } from './sprite';
-
-interface AmbientParticle {
-  angle: number;
-  distance: number;
-  speedMul: number;
-  size: number;
-  drift: number;
-  useAltColor: boolean;
-}
 
 interface GroundProp {
   angle: number;
@@ -49,7 +39,6 @@ interface FireVisualTheme {
   emberB: string;
 }
 
-const PARTICLE_COUNT = 34;
 const GROUND_PROP_COUNT = 28;
 const VIRTUAL_PIXEL_HEIGHT = 640;
 
@@ -121,7 +110,6 @@ export class CanvasRenderer {
   private readonly creatureSprites = new CreatureSpriteBank();
   private readonly stageAtlas = new StageSpriteAtlas();
   private readonly fireballFrames: Record<FireballElement, readonly [HTMLCanvasElement, HTMLCanvasElement]>;
-  private readonly particles: AmbientParticle[] = [];
   private readonly groundProps: GroundProp[] = [];
   private readonly sortedWallsScratch: WallSegment[] = [];
   private readonly sortedCreaturesScratch: CreatureEntity[] = [];
@@ -171,16 +159,6 @@ export class CanvasRenderer {
     };
     this.fireballFrames = { red: compileFire('red'), green: compileFire('green') };
 
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      this.particles.push({
-        angle: (i / PARTICLE_COUNT) * TWO_PI + ((i * 73) % 100) * 0.01,
-        distance: config.coreRadius + ((i * 37) % 100) * 0.01 * config.spawnRadius,
-        speedMul: 0.42 + ((i * 29) % 100) * 0.007,
-        size: 1.5 + ((i * 19) % 3),
-        drift: (((i * 13) % 100) / 100 - 0.5) * 0.55,
-        useAltColor: i % 3 === 0,
-      });
-    }
     for (let i = 0; i < GROUND_PROP_COUNT; i++) {
       this.groundProps.push({
         angle: ((i * 137.5) % 360) * (Math.PI / 180),
@@ -405,9 +383,12 @@ export class CanvasRenderer {
     }
 
     const ctx = this.ctx;
+    const isCreatureArena = snapshot.biome.mode === 'creatures';
     const scrollSpeed = snapshot.phase === 'playing' ? snapshot.wallSpeed : 55;
     this.groundScrollOffset = (this.groundScrollOffset + scrollSpeed * safeDt) % 58;
-    this.advanceDecor(safeDt, scrollSpeed);
+    if (!isCreatureArena) {
+      this.advanceDecor(safeDt, scrollSpeed);
+    }
 
     const cx = this.centerX;
     const cy = this.centerY;
@@ -423,8 +404,10 @@ export class CanvasRenderer {
     ctx.rotate(snapshot.worldAngle);
 
     const horizonWorldR = this.config.spawnRadius * 1.02;
-    this.drawCircularLandscape(ctx, snapshot.biome.sectors, pal, horizonWorldR, snapshot.biome.mode === 'creatures');
-    this.drawGroundScatterProps(ctx, snapshot.stage);
+    this.drawCircularLandscape(ctx, snapshot.biome.sectors, pal, horizonWorldR, isCreatureArena);
+    if (!isCreatureArena) {
+      this.drawGroundScatterProps(ctx, snapshot.stage);
+    }
 
     for (let i = 0; i < snapshot.dividers.length; i++) {
       this.drawRadialDivider(ctx, snapshot.dividers[i]!, pal);
@@ -476,7 +459,6 @@ export class CanvasRenderer {
       this.drawDashGhost(ctx, snapshot.dashGhosts[i]!, snapshot.player.skin, snapshot.worldAngle);
     }
     this.drawAdventurer(ctx, snapshot, pal);
-    this.drawAmbientParticles(ctx, snapshot.stage.ambientParticle, pal.particleColor, pal.particleAltColor);
 
     ctx.restore();
 
@@ -493,12 +475,6 @@ export class CanvasRenderer {
 
   private advanceDecor(dt: number, scrollSpeed: number): void {
     const maxR = this.config.spawnRadius * 1.02;
-    for (let i = 0; i < this.particles.length; i++) {
-      const p = this.particles[i]!;
-      p.distance -= scrollSpeed * p.speedMul * dt;
-      p.angle += p.drift * dt;
-      if (p.distance < this.config.coreRadius * 0.9) { p.distance = maxR; p.angle = (p.angle + 2.1) % TWO_PI; }
-    }
     for (let i = 0; i < this.groundProps.length; i++) {
       const gp = this.groundProps[i]!;
       gp.distance -= scrollSpeed * dt;
@@ -650,15 +626,23 @@ export class CanvasRenderer {
     const orbitR = this.config.playerOrbitRadius;
     const isCreatureMode = snapshot.biome.mode === 'creatures';
 
-    for (let i = 1; i < player.trail.length; i++) {
-      const a = player.trail[i]!;
-      const t = 1 - i / player.trail.length;
-      const sz = Math.max(2.5, t * 6.5);
-      ctx.fillStyle = i % 2 === 0 ? pal.trailColor : pal.particleColor;
-      ctx.globalAlpha = t * 0.74;
-      ctx.fillRect(Math.cos(a) * orbitR - sz * 0.5, Math.sin(a) * orbitR - sz * 0.5, sz, sz);
+    if (player.trail.length > 1) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = pal.trailColor;
+      for (let i = 1; i < player.trail.length; i++) {
+        const a0 = player.trail[i - 1]!;
+        const a1 = player.trail[i]!;
+        const t = 1 - i / player.trail.length;
+        ctx.globalAlpha = t * 0.42;
+        ctx.lineWidth = Math.max(1.5, t * 4.5);
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a0) * orbitR, Math.sin(a0) * orbitR);
+        ctx.lineTo(Math.cos(a1) * orbitR, Math.sin(a1) * orbitR);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    ctx.globalAlpha = 1;
 
     // Subtle radial Fireball aim chevron outside the wizard so outward aim is crystal-clear
     const aimR = orbitR + 20;
@@ -1000,28 +984,6 @@ export class CanvasRenderer {
       ctx.fillStyle = i % 2 === 0 ? theme.emberA : theme.emberB;
       ctx.globalAlpha = fade * 0.95;
       ctx.fillRect(Math.cos(ea) * er - esz * 0.5, Math.sin(ea) * er - esz * 0.5, esz, esz);
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  private drawAmbientParticles(ctx: CanvasRenderingContext2D, kind: AmbientParticleKind, c1: string, c2: string): void {
-    for (let i = 0; i < this.particles.length; i++) {
-      const p = this.particles[i]!;
-      const px = Math.cos(p.angle) * p.distance, py = Math.sin(p.angle) * p.distance;
-      ctx.globalAlpha = Math.max(0, Math.min(1, (p.distance - this.config.coreRadius) / 68) * 0.85);
-      ctx.fillStyle = p.useAltColor ? c2 : c1;
-      const s = p.size * 2.1;
-      if (kind === 'petal' || kind === 'leaf') {
-        ctx.fillRect(px - s, py - s * 0.5, s * 2, s);
-      } else if (kind === 'cloud' || kind === 'mist') {
-        ctx.fillRect(px - s * 1.4, py - s * 0.5, s * 2.8, s);
-        ctx.fillRect(px - s * 0.8, py - s, s * 1.6, s * 0.5);
-      } else if (kind === 'ember') {
-        ctx.fillRect(px - s * 0.6, py - s * 0.6, s * 1.2, s * 1.2);
-      } else {
-        ctx.fillRect(px - s * 1.1, py - s * 0.3, s * 2.2, s * 0.6);
-        ctx.fillRect(px - s * 0.3, py - s * 1.1, s * 0.6, s * 2.2);
-      }
     }
     ctx.globalAlpha = 1;
   }
