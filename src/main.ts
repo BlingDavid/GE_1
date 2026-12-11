@@ -3,6 +3,7 @@ import { GE1Engine } from './engine/engine';
 import type {
   AdventurerSkin,
   BoonDefinition,
+  BoonId,
   EngineEvent,
   GamePhase,
   PerformanceMetrics,
@@ -12,6 +13,7 @@ import { CreatureSpriteBank } from './engine/render/creatures';
 import { StageSpriteAtlas } from './engine/render/pixelCompiler';
 import { AdventurerSpriteBank } from './engine/render/sprite';
 import { LANDSCAPE_BIOMES } from './game/biomes';
+import { getBoonById } from './game/boons';
 import { createDefaultGameConfig } from './game/config';
 
 const BEST_TIME_STORAGE_KEY = 'ge1_wildward_best_time_sec';
@@ -90,6 +92,7 @@ function bootstrap(): void {
   const overlayTitle = requireEl<HTMLElement>('overlay-title');
   const overlayBoon = requireEl<HTMLElement>('overlay-boon');
   const boonCardsContainer = requireEl<HTMLElement>('boon-cards');
+  const boonBuildStrip = requireEl<HTMLElement>('boon-build-strip');
   const overlayPause = requireEl<HTMLElement>('overlay-pause');
   const pauseStageDesc = requireEl<HTMLElement>('pause-stage-desc');
   const overlayGameOver = requireEl<HTMLElement>('overlay-gameover');
@@ -200,9 +203,24 @@ function bootstrap(): void {
     }, 2200);
   };
 
-  const renderBoonCards = (options: readonly BoonDefinition[]): void => {
+  const renderBoonCards = (options: readonly BoonDefinition[], activeBoons: readonly BoonId[]): void => {
+    const rankCounts = new Map<BoonId, number>();
+    for (const id of activeBoons) {
+      rankCounts.set(id, (rankCounts.get(id) ?? 0) + 1);
+    }
+
     boonCardsContainer.innerHTML = '';
     options.forEach((boon, idx) => {
+      const currentRank = rankCounts.get(boon.id) ?? 0;
+      const rankLabel =
+        boon.maxRank > 0
+          ? currentRank === 0
+            ? `NEW · LV 1/${boon.maxRank}`
+            : `LV ${currentRank} → LV ${currentRank + 1}/${boon.maxRank}`
+          : boon.id === 'aegis'
+            ? 'WARD'
+            : 'INSTANT';
+
       const card = document.createElement('button');
       card.type = 'button';
       card.id = `boon-choice-${idx}`;
@@ -214,6 +232,7 @@ function bootstrap(): void {
           <kbd class="boon-key">${idx + 1}</kbd>
         </span>
         <strong class="boon-name">${boon.name}</strong>
+        <span class="boon-rank">${rankLabel}</span>
         <span class="boon-desc">${boon.description}</span>
       `;
       card.addEventListener('click', () => {
@@ -221,11 +240,34 @@ function bootstrap(): void {
       });
       boonCardsContainer.appendChild(card);
     });
+
+    // Show accumulated upgrades so every selection feels like it stacks onto your build
+    const stackedEntries = [...rankCounts.entries()].filter(([id]) => {
+      const def = getBoonById(id);
+      return def !== undefined && def.maxRank > 0;
+    });
+    if (stackedEntries.length === 0) {
+      boonBuildStrip.classList.add('hidden');
+      boonBuildStrip.innerHTML = '';
+    } else {
+      boonBuildStrip.classList.remove('hidden');
+      boonBuildStrip.innerHTML =
+        `<span class="build-strip-label">BUILD</span>` +
+        stackedEntries
+          .map(([id, rank]) => {
+            const def = getBoonById(id)!;
+            return `<span class="build-chip" style="--chip-accent:${def.accent}">${def.name} <strong>LV ${rank}</strong></span>`;
+          })
+          .join('');
+    }
   };
+
+  let activeBoonCounts = new Map<BoonId, number>();
 
   const handleEvent = (event: EngineEvent): void => {
     if (event.type === 'run_started') {
       runBeatRecord = false;
+      activeBoonCounts = new Map();
     } else if (event.type === 'stage_changed') {
       const isSiege = event.biomeId === 'monster_siege';
       showBanner(`${isSiege ? 'WAVE' : 'STAGE'} ${event.stageIndex + 1} / 5 · +1 FIREBALL`, event.stageName);
@@ -239,7 +281,10 @@ function bootstrap(): void {
     } else if (event.type === 'shield_broken') {
       showBanner('ARCANE AEGIS', 'HIT ABSORBED!');
     } else if (event.type === 'boon_picked') {
-      showBanner(`BOON · ${event.boon.tag}`, event.boon.name);
+      const nextRank = (activeBoonCounts.get(event.boon.id) ?? 0) + 1;
+      activeBoonCounts.set(event.boon.id, nextRank);
+      const rankSuffix = event.boon.maxRank > 0 ? ` · LV ${nextRank}` : '';
+      showBanner(`UPGRADE · ${event.boon.tag}`, `${event.boon.name}${rankSuffix}`);
     } else if (event.type === 'player_hit') {
       if (event.elapsedSec > storedBestTime) {
         storedBestTime = event.elapsedSec;
@@ -295,7 +340,7 @@ function bootstrap(): void {
       touchHint.classList.toggle('hidden', !(isTouch && snapshot.phase === 'playing'));
 
       if (snapshot.phase === 'boon') {
-        renderBoonCards(snapshot.pendingBoons);
+        renderBoonCards(snapshot.pendingBoons, snapshot.activeBoons);
       }
 
       if (snapshot.phase === 'paused') {

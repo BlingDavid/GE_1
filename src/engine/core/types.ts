@@ -14,7 +14,19 @@ export type BiomeMode = 'maze' | 'creatures';
 
 export type CreatureKind = 'goblin' | 'skeleton' | 'orc' | 'shadow_bat' | 'dark_knight' | 'dragon';
 
-export type BoonId = 'pyromancy' | 'swift_boots' | 'permafrost' | 'stormcaller' | 'vitality' | 'aegis';
+export type BoonId =
+  | 'fireball_ammo'
+  | 'fireball_blast'
+  | 'orbit_speed'
+  | 'dash_haste'
+  | 'frost_haste'
+  | 'frost_radius'
+  | 'frost_chill'
+  | 'lightning_chains'
+  | 'lightning_haste'
+  | 'heart_mend'
+  | 'heart_vessel'
+  | 'aegis';
 
 export interface BoonDefinition {
   id: BoonId;
@@ -22,6 +34,8 @@ export interface BoonDefinition {
   tag: string;
   description: string;
   accent: string;
+  /** Max stackable ranks for permanent upgrades (use 0 for repeatable instant/ward boons) */
+  maxRank: number;
 }
 
 export interface AbilityState {

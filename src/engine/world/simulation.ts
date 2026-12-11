@@ -730,38 +730,75 @@ export class GameSimulation {
     return true;
   }
 
+  /**
+   * Test helper: applies a specific BoonId directly to verify single-stat upgrade behavior.
+   */
+  public applyBoonForTest(id: BoonId): boolean {
+    const boon = ROGUELIKE_BOONS.find((b) => b.id === id);
+    if (!boon) return false;
+    this.applyBoon(boon);
+    return true;
+  }
+
+  private getBoonRank(id: BoonId): number {
+    let count = 0;
+    for (let i = 0; i < this.activeBoons.length; i++) {
+      if (this.activeBoons[i] === id) count++;
+    }
+    return count;
+  }
+
+  private isBoonEligible(boon: BoonDefinition): boolean {
+    if (boon.maxRank > 0 && this.getBoonRank(boon.id) >= boon.maxRank) {
+      return false;
+    }
+    if (boon.id === 'heart_mend') return this.player.hp < this.player.maxHp;
+    if (boon.id === 'heart_vessel') return this.player.maxHp < MAX_HP_CAP;
+    if (boon.id === 'aegis') return !this.hasAegisShield;
+    return true;
+  }
+
   private applyBoon(boon: BoonDefinition): void {
     this.activeBoons.push(boon.id);
     switch (boon.id) {
-      case 'pyromancy':
-        this.maxFireballCharges = Math.min(10, this.maxFireballCharges + 2);
-        this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 2);
-        this.fireballSplashScale = Math.min(2.2, this.fireballSplashScale + 0.35);
+      case 'fireball_ammo':
+        this.maxFireballCharges = Math.min(10, this.maxFireballCharges + 1);
+        this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
         break;
-      case 'swift_boots':
-        this.playerSpeedMultiplier = Math.min(1.55, this.playerSpeedMultiplier + 0.15);
-        this.dashMaxCd = Math.max(1.4, this.dashMaxCd * 0.8);
+      case 'fireball_blast':
+        this.fireballSplashScale = Math.min(2.2, +(this.fireballSplashScale + 0.3).toFixed(2));
+        break;
+      case 'orbit_speed':
+        this.playerSpeedMultiplier = Math.min(1.65, +(this.playerSpeedMultiplier + 0.14).toFixed(2));
+        break;
+      case 'dash_haste':
+        this.dashMaxCd = Math.max(1.2, this.dashMaxCd * 0.8);
         this.dashCd = Math.min(this.dashCd, this.dashMaxCd);
         break;
-      case 'permafrost':
-        this.frostNovaMaxCd = Math.max(2.4, this.frostNovaMaxCd * 0.78);
+      case 'frost_haste':
+        this.frostNovaMaxCd = Math.max(2.2, this.frostNovaMaxCd * 0.8);
         this.frostNovaCd = Math.min(this.frostNovaCd, this.frostNovaMaxCd);
-        this.frostRadiusBonus += 28;
-        this.frostDurationBonus += 1.5;
         break;
-      case 'stormcaller':
-        this.lightningMaxTargets = Math.min(10, this.lightningMaxTargets + 2);
-        this.lightningMaxCd = Math.max(2.8, this.lightningMaxCd * 0.78);
+      case 'frost_radius':
+        this.frostRadiusBonus = Math.min(128, this.frostRadiusBonus + 32);
+        break;
+      case 'frost_chill':
+        this.frostDurationBonus = Math.min(6, this.frostDurationBonus + 1.5);
+        break;
+      case 'lightning_chains':
+        this.lightningMaxTargets = Math.min(12, this.lightningMaxTargets + 2);
+        break;
+      case 'lightning_haste':
+        this.lightningMaxCd = Math.max(2.4, this.lightningMaxCd * 0.8);
         this.lightningCd = Math.min(this.lightningCd, this.lightningMaxCd);
         break;
-      case 'vitality':
-        if (this.player.hp < this.player.maxHp) {
-          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
-        } else if (this.player.maxHp < MAX_HP_CAP) {
+      case 'heart_mend':
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
+        break;
+      case 'heart_vessel':
+        if (this.player.maxHp < MAX_HP_CAP) {
           this.player.maxHp++;
           this.player.hp++;
-        } else {
-          this.hasAegisShield = true;
         }
         break;
       case 'aegis':
@@ -771,8 +808,9 @@ export class GameSimulation {
   }
 
   private offerBoons(): void {
-    // Filter out Aegis if already shielded; pick 3 unique options deterministically
-    const pool = ROGUELIKE_BOONS.filter((b) => !(b.id === 'aegis' && this.hasAegisShield));
+    // Filter out maxed-out ranks, full-HP heals, capped hearts, and duplicate Aegis wards
+    const eligible = ROGUELIKE_BOONS.filter((b) => this.isBoonEligible(b));
+    const pool = eligible.length >= 3 ? eligible : [...ROGUELIKE_BOONS];
     const copy = [...pool];
     const offered: BoonDefinition[] = [];
     while (offered.length < 3 && copy.length > 0) {

@@ -654,4 +654,66 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(resumedSnap.activeBoons.length).toBe(1);
     expect(resumedSnap.pendingBoons.length).toBe(0);
   });
+
+  it('applies single-stat roguelike upgrades one at a time, stacks ranks, and filters ineligible offers', () => {
+    const config = createDefaultGameConfig(4242);
+    const siegeIndex = config.biomes.findIndex((b) => b.id === 'monster_siege');
+    const sim = new GameSimulation(config);
+    sim.setStartBiome(siegeIndex, false);
+    sim.startRun(4242);
+    sim.clearObstaclesForTest();
+
+    const base = sim.getSnapshot();
+    expect(base.abilities.maxFireballCharges).toBe(5);
+    const baseDashCd = base.abilities.dashMaxCd;
+    const baseFrostCd = base.abilities.frostNovaMaxCd;
+    const baseLightningCd = base.abilities.lightningMaxCd;
+
+    // 1. Ember Quiver adds strictly +1 max fireball (and stacks to 7 on second pick), without touching cooldowns
+    expect(sim.applyBoonForTest('fireball_ammo')).toBe(true);
+    expect(sim.applyBoonForTest('fireball_ammo')).toBe(true);
+    let snap = sim.getSnapshot();
+    expect(snap.abilities.maxFireballCharges).toBe(7);
+    expect(snap.abilities.dashMaxCd).toBe(baseDashCd);
+    expect(snap.abilities.frostNovaMaxCd).toBe(baseFrostCd);
+    expect(snap.abilities.lightningMaxCd).toBe(baseLightningCd);
+
+    // 2. Blink Sigil reduces ONLY Arcane Dash cooldown
+    expect(sim.applyBoonForTest('dash_haste')).toBe(true);
+    snap = sim.getSnapshot();
+    expect(snap.abilities.dashMaxCd).toBeLessThan(baseDashCd);
+    expect(snap.abilities.frostNovaMaxCd).toBe(baseFrostCd);
+    expect(snap.abilities.lightningMaxCd).toBe(baseLightningCd);
+
+    // 3. Glacial Haste reduces ONLY Frost Nova cooldown
+    expect(sim.applyBoonForTest('frost_haste')).toBe(true);
+    snap = sim.getSnapshot();
+    expect(snap.abilities.frostNovaMaxCd).toBeLessThan(baseFrostCd);
+    expect(snap.abilities.lightningMaxCd).toBe(baseLightningCd);
+
+    // 4. Storm Conduit reduces ONLY Chain Lightning cooldown
+    expect(sim.applyBoonForTest('lightning_haste')).toBe(true);
+    snap = sim.getSnapshot();
+    expect(snap.abilities.lightningMaxCd).toBeLessThan(baseLightningCd);
+
+    // 5. Heart Vessel adds strictly +1 max heart (3 -> 4 -> 5 cap)
+    expect(sim.applyBoonForTest('heart_vessel')).toBe(true);
+    expect(sim.applyBoonForTest('heart_vessel')).toBe(true);
+    snap = sim.getSnapshot();
+    expect(snap.player.maxHp).toBe(5);
+    expect(snap.player.hp).toBe(5);
+
+    // 6. Arcane Aegis grants shield; when full HP (5/5) + shielded, Wave 2 offer excludes heart_mend, heart_vessel, and aegis
+    expect(sim.applyBoonForTest('aegis')).toBe(true);
+    while (sim.getSnapshot().phase === 'playing' && sim.getSnapshot().elapsedSec < 11) {
+      sim.clearObstaclesForTest();
+      sim.step(1 / 240, IDLE);
+    }
+    const offered = sim.getSnapshot().pendingBoons;
+    expect(sim.getSnapshot().phase).toBe('boon');
+    expect(offered.length).toBe(3);
+    expect(offered.some((b) => b.id === 'heart_mend')).toBe(false);
+    expect(offered.some((b) => b.id === 'heart_vessel')).toBe(false);
+    expect(offered.some((b) => b.id === 'aegis')).toBe(false);
+  });
 });

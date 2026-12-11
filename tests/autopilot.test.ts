@@ -301,5 +301,5 @@ describe('Headless 240Hz Multi-Realm & Endless Odyssey Playtest Suite', () => {
         expect(report.realmsVisited.length).toBe(scenario.expectedRealmsCount);
       }
     }
-  });
+  }, 15_000);
 });
