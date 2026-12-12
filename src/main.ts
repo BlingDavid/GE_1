@@ -264,13 +264,27 @@ function bootstrap(): void {
 
   let activeBoonCounts = new Map<BoonId, number>();
 
+  const SIEGE_TIER_NAMES = ['Vanguard', 'Bloodmoon', 'Abyssal', 'Cataclysm'];
+  const getSiegeTierTitle = (tier: number): string =>
+    SIEGE_TIER_NAMES[Math.min(tier - 1, SIEGE_TIER_NAMES.length - 1)] ?? 'Cataclysm';
+
   const handleEvent = (event: EngineEvent): void => {
     if (event.type === 'run_started') {
       runBeatRecord = false;
       activeBoonCounts = new Map();
     } else if (event.type === 'stage_changed') {
       const isSiege = event.biomeId === 'monster_siege';
-      showBanner(`${isSiege ? 'WAVE' : 'STAGE'} ${event.stageIndex + 1} / 5 · +1 FIREBALL`, event.stageName);
+      if (isSiege) {
+        const waveNum = event.waveNumber ?? event.stageIndex + 1;
+        const tier = event.siegeTier ?? 1;
+        const isNewEra = waveNum > 1 && (waveNum - 1) % 5 === 0;
+        const kicker = isNewEra
+          ? `WAVE ${waveNum} · TIER ${tier} ${getSiegeTierTitle(tier).toUpperCase()}!`
+          : `WAVE ${waveNum} · +1 FIREBALL`;
+        showBanner(kicker, event.stageName);
+      } else {
+        showBanner(`STAGE ${event.stageIndex + 1} / 5 · +1 FIREBALL`, event.stageName);
+      }
     } else if (event.type === 'biome_changed') {
       const next = LANDSCAPE_BIOMES.find((b) => b.id === event.toBiomeId);
       if (next) {
@@ -310,9 +324,11 @@ function bootstrap(): void {
     hudBestTime.textContent = formatTime(Math.max(storedBestTime, snapshot.bestTimeSec));
     hudBiomeName.textContent = snapshot.biome.name;
     hudTierLabel.textContent = isCreatureMode
-      ? `${snapshot.biome.difficultyLabel} · 360° Horde`
+      ? `Tier ${snapshot.siegeTier} · ${getSiegeTierTitle(snapshot.siegeTier)}`
       : `Minigame · ${snapshot.biome.difficultyLabel} T${snapshot.mazeTier}`;
-    hudStageLabel.textContent = `${isCreatureMode ? 'Wave' : 'Stage'} ${snapshot.stageIndex + 1}/${snapshot.biome.stages.length} · ${snapshot.stage.name}`;
+    hudStageLabel.textContent = isCreatureMode
+      ? `Wave ${snapshot.waveNumber} · ${snapshot.stage.name}`
+      : `Stage ${snapshot.stageIndex + 1}/${snapshot.biome.stages.length} · ${snapshot.stage.name}`;
     hudKills.textContent = isCreatureMode ? `SLAIN ${snapshot.kills}` : `CLEARED ${snapshot.wallsCleared}`;
     hudBiomeProgress.style.width = `${Math.round(snapshot.stageProgress * 100)}%`;
 
@@ -344,16 +360,22 @@ function bootstrap(): void {
       }
 
       if (snapshot.phase === 'paused') {
-        pauseStageDesc.textContent = `${snapshot.biome.name} — ${snapshot.stage.name}`;
+        pauseStageDesc.textContent = isCreatureMode
+          ? `Wave ${snapshot.waveNumber} (${getSiegeTierTitle(snapshot.siegeTier)}) — ${snapshot.stage.name}`
+          : `${snapshot.biome.name} — ${snapshot.stage.name}`;
       }
 
       if (snapshot.phase === 'gameover') {
         gameoverRecord.classList.toggle('hidden', !runBeatRecord);
-        gameoverBiome.textContent = `${snapshot.biome.name} · ${snapshot.stage.name}`;
+        gameoverBiome.textContent = isCreatureMode
+          ? `Wave ${snapshot.waveNumber} · ${getSiegeTierTitle(snapshot.siegeTier)} · ${snapshot.stage.name}`
+          : `${snapshot.biome.name} · ${snapshot.stage.name}`;
         statTime.textContent = `${formatTime(snapshot.elapsedSec)}s`;
         statBest.textContent = `${formatTime(Math.max(storedBestTime, snapshot.bestTimeSec))}s`;
         statTierLabel.textContent = isCreatureMode ? 'Wave Reached' : 'Stage Reached';
-        statTier.textContent = `${snapshot.stageIndex + 1} / ${snapshot.biome.stages.length}`;
+        statTier.textContent = isCreatureMode
+          ? `Wave ${snapshot.waveNumber}`
+          : `${snapshot.stageIndex + 1} / ${snapshot.biome.stages.length}`;
         statWallsLabel.textContent = isCreatureMode ? 'Monsters Slain' : 'Walls Cleared';
         statWalls.textContent = String(isCreatureMode ? snapshot.kills : snapshot.wallsCleared);
       }

@@ -266,10 +266,10 @@ describe('Headless 240Hz Multi-Realm & Endless Odyssey Playtest Suite', () => {
       { label: 'Moonlit Crystal Dominion', biomeIndex: 3, endlessMode: false, seed: 101, targetSec: 65, expectedFinalStageName: 'Eclipse Citadel' },
       { label: 'Moonlit Crystal Dominion', biomeIndex: 3, endlessMode: false, seed: 202, targetSec: 65, expectedFinalStageName: 'Eclipse Citadel' },
       { label: 'Moonlit Crystal Dominion', biomeIndex: 3, endlessMode: false, seed: 303, targetSec: 65, expectedFinalStageName: 'Eclipse Citadel' },
-      // 5. Monster Siege (360° Creature Horde: Goblins -> Skeletons -> Orcs -> Dark Knights -> Dragons)
-      { label: 'Monster Siege (360°)', biomeIndex: 4, endlessMode: false, seed: 101, targetSec: 65, expectedFinalStageName: "Dragon's Wrath" },
-      { label: 'Monster Siege (360°)', biomeIndex: 4, endlessMode: false, seed: 202, targetSec: 65, expectedFinalStageName: "Dragon's Wrath" },
-      { label: 'Monster Siege (360°)', biomeIndex: 4, endlessMode: false, seed: 303, targetSec: 65, expectedFinalStageName: "Dragon's Wrath" },
+      // 5. Monster Siege (Infinite 30s Waves with ranged attacks & 5-wave Tier II Bloodmoon escalation)
+      { label: 'Monster Siege (Wave 6+)', biomeIndex: 4, endlessMode: false, seed: 101, targetSec: 160 },
+      { label: 'Monster Siege (30s W3)', biomeIndex: 4, endlessMode: false, seed: 202, targetSec: 70 },
+      { label: 'Monster Siege (30s W3)', biomeIndex: 4, endlessMode: false, seed: 303, targetSec: 70 },
       // 6. Full Endless Odyssey (all 4 classic realms)
       { label: 'Endless Odyssey (All 4)', biomeIndex: 0, endlessMode: true, seed: 777, targetSec: 220, expectedRealmsCount: 4 },
     ];
@@ -301,5 +301,5 @@ describe('Headless 240Hz Multi-Realm & Endless Odyssey Playtest Suite', () => {
         expect(report.realmsVisited.length).toBe(scenario.expectedRealmsCount);
       }
     }
-  }, 15_000);
+  }, 20_000);
 });

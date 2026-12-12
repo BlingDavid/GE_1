@@ -55,6 +55,7 @@ function computeCreatureAutopilotInput(
   const playerAngle = snapshot.player.angle;
   const creatures = snapshot.creatures;
 
+  const chillFactor = snapshot.abilities.frostSlowSec > 0 ? 0.45 : 1;
   const threats: PredictedCreature[] = [];
   for (let i = 0; i < creatures.length; i++) {
     const c = creatures[i]!;
@@ -62,7 +63,7 @@ function computeCreatureAutopilotInput(
     const cOuter = c.distance + c.radialHalfSize;
     if (cOuter < playerMinR - 2 || cInner > config.spawnRadius * 1.05) continue;
 
-    const speed = Math.max(1, wallSpeed * c.speedMul);
+    const speed = Math.max(1, wallSpeed * c.speedMul * chillFactor);
     const tArrive = Math.max(0, (cInner - playerMaxR) / speed);
     if (tArrive > 1.45) continue;
 
@@ -73,6 +74,27 @@ function computeCreatureAutopilotInput(
       tArrive,
       tClear,
       halfPad: c.angularHalfWidth + c.weaveAmp + config.playerAngularHalfSize + 0.07,
+    });
+  }
+
+  const enemyProjectiles = snapshot.enemyProjectiles;
+  for (let i = 0; i < enemyProjectiles.length; i++) {
+    const p = enemyProjectiles[i]!;
+    const pInner = p.distance - p.radialHalfSize;
+    const pOuter = p.distance + p.radialHalfSize;
+    if (pOuter < playerMinR - 2 || pInner > config.spawnRadius * 1.05) continue;
+
+    const speed = Math.max(1, p.speed * chillFactor);
+    const tArrive = Math.max(0, (pInner - playerMaxR) / speed);
+    if (tArrive > 1.35) continue;
+
+    const tClear = Math.max(0, (pOuter - playerMinR) / speed);
+    threats.push({
+      currentAngle: p.angle,
+      angleAtArrive: p.angle,
+      tArrive,
+      tClear,
+      halfPad: p.angularHalfWidth + config.playerAngularHalfSize + 0.08,
     });
   }
 

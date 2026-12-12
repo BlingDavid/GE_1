@@ -235,6 +235,29 @@ export interface RadialDivider {
   stageId: string;
 }
 
+export type EnemyProjectileKind = 'bone_arrow' | 'shadow_lance' | 'dragon_fire' | 'venom_bolt';
+
+/**
+ * Ranged projectile fired inward by siege monsters (Skeleton bone arrows, Dark Knight shadow lances,
+ * Crimson Dragon fire orbs, and Shadow Bat venom bolts).
+ */
+export interface EnemyProjectile {
+  id: number;
+  kind: EnemyProjectileKind;
+  /** World-frame angle locked at release */
+  angle: number;
+  /** Current radial distance from center (world units) */
+  distance: number;
+  /** Inward radial speed (world units/sec) */
+  speed: number;
+  /** Collision radial half-size */
+  radialHalfSize: number;
+  /** Collision angular half-width (radians) */
+  angularHalfWidth: number;
+  /** Animation clock */
+  ageSec: number;
+}
+
 /**
  * Free-roaming medieval creature charging in from any 360° direction around the circular arena.
  */
@@ -265,6 +288,18 @@ export interface CreatureEntity {
   stageId: string;
   /** Animation clock accumulator */
   animTime: number;
+  /** Current hit points (1 for standard, 2-3 for escalated 5-wave Armored Elites) */
+  hp: number;
+  /** Maximum hit points */
+  maxHp: number;
+  /** 0 = standard, 1 = Bloodmoon Elite (Wave 6+), 2+ = Abyssal Champion (Wave 11+) */
+  eliteTier: number;
+  /** Ranged projectile type this monster can fire, or null if melee-only */
+  rangedKind: EnemyProjectileKind | null;
+  /** Seconds remaining until starting a ranged shot telegraph (-1 if cannot shoot) */
+  shootCooldown: number;
+  /** Active wind-up telegraph countdown before releasing ranged projectile (0 when idle) */
+  telegraphSec: number;
   /** Whether the creature has already passed the player's orbit */
   passed: boolean;
 }
@@ -330,7 +365,7 @@ export interface PlayerState {
   alive: boolean;
   /** Remaining hearts (1 hit = 1 heart gone) */
   hp: number;
-  /** Max hearts (starts at 3, can increase via Vitality Elixir boon) */
+  /** Max hearts (starts at 3, can increase via Heart Vessel upgrade) */
   maxHp: number;
   /** Remaining post-hit or Arcane Dash invulnerability seconds */
   invulnSec: number;
@@ -347,11 +382,21 @@ export type EngineEvent =
   | { type: 'frost_nova_cast'; shatteredCount: number }
   | { type: 'dash_cast'; slainCount: number }
   | { type: 'lightning_cast'; chainedCount: number }
+  | { type: 'enemy_shot'; kind: EnemyProjectileKind }
   | { type: 'wall_destroyed'; sector: number; distance: number; remainingCharges: number }
   | { type: 'creature_slain'; kind: CreatureKind; distance: number; remainingCharges: number }
   | { type: 'boon_offered'; options: readonly BoonDefinition[] }
   | { type: 'boon_picked'; boon: BoonDefinition }
-  | { type: 'stage_changed'; biomeId: string; fromStageId: string; toStageId: string; stageIndex: number; stageName: string }
+  | {
+      type: 'stage_changed';
+      biomeId: string;
+      fromStageId: string;
+      toStageId: string;
+      stageIndex: number;
+      stageName: string;
+      waveNumber?: number;
+      siegeTier?: number;
+    }
   | { type: 'biome_changed'; fromBiomeId: string; toBiomeId: string; elapsedSec: number }
   | { type: 'tier_changed'; tier: MazeTier }
   | { type: 'rotation_reversed'; direction: -1 | 1 }
@@ -387,11 +432,15 @@ export interface SimulationSnapshot {
   biomeIndex: number;
   biome: BiomeDefinition;
   stageIndex: number;
+  /** 1-indexed infinite wave counter in Monster Siege (1, 2, 3, ... ∞) or stageIndex+1 in Maze */
+  waveNumber: number;
+  /** 1-indexed 5-wave escalation era (1 = Waves 1-5, 2 = Waves 6-10 Bloodmoon, 3 = Waves 11-15 Abyssal, ...) */
+  siegeTier: number;
   stage: StageDefinition;
   previousStage: StageDefinition;
   /** 0..1 smooth cross-fade blend from previousStage -> stage */
   stageBlend: number;
-  /** 0..1 progress through the current landscape's 5 stages */
+  /** 0..1 progress through the current wave (30s) or landscape stages */
   stageProgress: number;
   nextBiomeProgress: number;
   worldAngle: number;
@@ -404,6 +453,7 @@ export interface SimulationSnapshot {
   walls: readonly WallSegment[];
   dividers: readonly RadialDivider[];
   creatures: readonly CreatureEntity[];
+  enemyProjectiles: readonly EnemyProjectile[];
   fireballs: readonly FireballProjectile[];
   explosions: readonly WallExplosion[];
   frostWaves: readonly FrostNovaWave[];

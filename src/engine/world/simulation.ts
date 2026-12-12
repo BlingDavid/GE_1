@@ -6,6 +6,8 @@ import type {
   BoonId,
   CreatureEntity,
   DashAfterimage,
+  EnemyProjectile,
+  EnemyProjectileKind,
   EngineConfig,
   EngineEvent,
   FireballElement,
@@ -38,6 +40,9 @@ import { ROGUELIKE_BOONS } from '../../game/boons';
 
 export type EngineEventListener = (event: EngineEvent) => void;
 
+/** Duration (seconds) of each infinite Monster Siege wave before earning a Roguelike Upgrade */
+export const SIEGE_WAVE_DURATION_SEC = 30;
+
 const DEFAULT_TRAIL_LENGTH = 10;
 const STAGE_CROSSFADE_SEC = 2.2;
 const DEFAULT_MAX_HP = 3;
@@ -60,7 +65,8 @@ const DASH_GHOST_DURATION_SEC = 0.38;
 const LIGHTNING_BASE_CD = 7.0;
 const LIGHTNING_DURATION_SEC = 0.34;
 const KILLS_PER_FIREBALL_CHARGE = 6;
-const ENDLESS_SIEGE_BOON_INTERVAL_SEC = 22;
+const ENEMY_TELEGRAPH_DURATION_SEC = 0.48;
+const MAX_ENEMY_PROJECTILES_BASE = 6;
 
 function validateConfig(config: EngineConfig): void {
   if (!config.biomes || config.biomes.length === 0) {
@@ -115,7 +121,7 @@ export class GameSimulation {
   private wallsCleared = 0;
   private kills = 0;
   private killStreakForCharge = 0;
-  private nextEndlessBoonSec = 68;
+  private siegeWaveNumber = 1;
   private mazeTier: MazeTier = 1;
 
   private worldAngle = 0;
@@ -185,6 +191,7 @@ export class GameSimulation {
   private walls: WallSegment[] = [];
   private dividers: RadialDivider[] = [];
   private creatures: CreatureEntity[] = [];
+  private enemyProjectiles: EnemyProjectile[] = [];
   private fireballs: FireballProjectile[] = [];
   private explosions: WallExplosion[] = [];
   private frostWaves: FrostNovaWave[] = [];
@@ -236,6 +243,8 @@ export class GameSimulation {
       biomeIndex: 0,
       biome: initialBiome,
       stageIndex: 0,
+      waveNumber: 1,
+      siegeTier: 1,
       stage: initialStage,
       previousStage: initialStage,
       stageBlend: 1,
@@ -251,6 +260,7 @@ export class GameSimulation {
       walls: this.walls,
       dividers: this.dividers,
       creatures: this.creatures,
+      enemyProjectiles: this.enemyProjectiles,
       fireballs: this.fireballs,
       explosions: this.explosions,
       frostWaves: this.frostWaves,
@@ -333,7 +343,7 @@ export class GameSimulation {
     this.wallsCleared = 0;
     this.kills = 0;
     this.killStreakForCharge = 0;
-    this.nextEndlessBoonSec = 68;
+    this.siegeWaveNumber = 1;
 
     const biome = this.getCurrentBiome();
     const stage = this.getCurrentStage();
@@ -353,6 +363,7 @@ export class GameSimulation {
     this.walls.length = 0;
     this.dividers.length = 0;
     this.creatures.length = 0;
+    this.enemyProjectiles.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
     this.frostWaves.length = 0;
@@ -467,9 +478,7 @@ export class GameSimulation {
     for (let i = 0; i < this.creatures.length; i++) {
       const c = this.creatures[i]!;
       if (c.distance <= shatterRadius) {
-        shatteredCount++;
-        this.wallsCleared++;
-        this.recordKill();
+        c.hp -= 2;
         this.explosions.push({
           id: this.nextEntityId++,
           sector: 0,
@@ -481,11 +490,35 @@ export class GameSimulation {
           ageSec: 0,
           durationSec: WALL_EXPLOSION_DURATION_SEC,
         });
+        if (c.hp <= 0) {
+          shatteredCount++;
+          this.wallsCleared++;
+          this.recordKill();
+        } else {
+          // Knock back surviving Armored Champion & interrupt any ranged wind-up
+          c.distance += 24;
+          c.telegraphSec = 0;
+          this.creatures[writeC++] = c;
+        }
       } else {
         this.creatures[writeC++] = c;
       }
     }
     this.creatures.length = writeC;
+
+    // Frost Nova also shatters incoming enemy arrows/lances/fireballs inside the blast ring!
+    if (this.enemyProjectiles.length > 0) {
+      let writeP = 0;
+      for (let i = 0; i < this.enemyProjectiles.length; i++) {
+        const p = this.enemyProjectiles[i]!;
+        if (p.distance <= shatterRadius + 18) {
+          shatteredCount++;
+        } else {
+          this.enemyProjectiles[writeP++] = p;
+        }
+      }
+      this.enemyProjectiles.length = writeP;
+    }
 
     this.frostWaves.push({
       id: this.nextEntityId++,
@@ -543,9 +576,7 @@ export class GameSimulation {
         }
       }
       if (hitByDash) {
-        slainCount++;
-        this.wallsCleared++;
-        this.recordKill();
+        c.hp -= 2;
         this.explosions.push({
           id: this.nextEntityId++,
           sector: 0,
@@ -557,11 +588,39 @@ export class GameSimulation {
           ageSec: 0,
           durationSec: WALL_EXPLOSION_DURATION_SEC,
         });
+        if (c.hp <= 0) {
+          slainCount++;
+          this.wallsCleared++;
+          this.recordKill();
+        } else {
+          c.distance += 18;
+          this.creatures[writeC++] = c;
+        }
       } else {
         this.creatures[writeC++] = c;
       }
     }
     this.creatures.length = writeC;
+
+    // Also disperse enemy projectiles along the phase-blink path
+    if (this.enemyProjectiles.length > 0) {
+      let writeP = 0;
+      for (let i = 0; i < this.enemyProjectiles.length; i++) {
+        const p = this.enemyProjectiles[i]!;
+        let cut = false;
+        if (p.distance >= blinkBandInner && p.distance <= blinkBandOuter) {
+          const distFromStart =
+            dir === 1 ? normalizeAngle(p.angle - startAngle) : normalizeAngle(startAngle - p.angle);
+          if (distFromStart <= DASH_ANGLE_STEP + p.angularHalfWidth + 0.14) {
+            cut = true;
+          }
+        }
+        if (!cut) {
+          this.enemyProjectiles[writeP++] = p;
+        }
+      }
+      this.enemyProjectiles.length = writeP;
+    }
 
     this.player.angle = endAngle;
     this.player.facing = dir;
@@ -641,8 +700,7 @@ export class GameSimulation {
       for (let i = 0; i < this.creatures.length; i++) {
         const c = this.creatures[i]!;
         if (hitIndices.has(i)) {
-          this.wallsCleared++;
-          this.recordKill();
+          c.hp -= 2;
           this.explosions.push({
             id: this.nextEntityId++,
             sector: 0,
@@ -654,6 +712,13 @@ export class GameSimulation {
             ageSec: 0,
             durationSec: WALL_EXPLOSION_DURATION_SEC,
           });
+          if (c.hp <= 0) {
+            this.wallsCleared++;
+            this.recordKill();
+          } else {
+            c.telegraphSec = 0;
+            this.creatures[writeC++] = c;
+          }
         } else {
           this.creatures[writeC++] = c;
         }
@@ -858,6 +923,7 @@ export class GameSimulation {
     this.walls.length = 0;
     this.dividers.length = 0;
     this.creatures.length = 0;
+    this.enemyProjectiles.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
     this.frostWaves.length = 0;
@@ -878,10 +944,15 @@ export class GameSimulation {
     this.player.invulnSec = 0;
     this.biomeIndex = this.startBiomeIndex;
     this.stageIndex = 0;
+    this.siegeWaveNumber = 1;
     const stage = this.getCurrentStage();
     this.previousStage = stage;
     this.stageBlend = 1;
     this.syncBiomeDynamics();
+  }
+
+  private getSiegeTier(): number {
+    return Math.floor((Math.max(1, this.siegeWaveNumber) - 1) / 5) + 1;
   }
 
   /**
@@ -925,7 +996,7 @@ export class GameSimulation {
       this.bestTimeSec = this.elapsedSec;
     }
 
-    // 1. Update 5-stage progression within current landscape + endless landscape transitions + Wave Boons
+    // 1. Update infinite waves (Monster Siege) or 5-stage progression (Maze) + Wave Upgrades
     this.updateProgression();
     this.syncBiomeDynamics();
     if (this.phase !== 'playing') {
@@ -963,9 +1034,9 @@ export class GameSimulation {
     this.advanceExplosions(dt, deltaR * 0.55);
     this.advanceSpellFx(dt);
 
-    // 5. Advance curved walls, dividers & creatures inward, check 3-heart collision, compact arrays in-place
+    // 5. Advance walls, dividers, creatures & enemy projectiles inward, check 3-heart collision
     this.spawnFrontier -= deltaR;
-    this.advanceObstaclesAndCollide(dt, deltaR);
+    this.advanceObstaclesAndCollide(dt, deltaR, chillFactor);
 
     // 6. Refill upcoming maze chunks or creature waves up to circular horizon
     if (this.phase === 'playing') {
@@ -974,14 +1045,17 @@ export class GameSimulation {
   }
 
   private updateProgression(): void {
-    // A) Check Endless Landscape transition first
-    if (this.endlessMode) {
+    const initialBiome = this.getCurrentBiome();
+
+    // A) Check Endless Landscape transition (Wall Maze realms only; Monster Siege stays in infinite waves forever)
+    if (this.endlessMode && initialBiome.mode !== 'creatures') {
       const startOffset = this.config.biomes[this.startBiomeIndex]?.unlockTimeSec ?? 0;
       const effectiveTime = this.elapsedSec + startOffset;
 
       let targetBiomeIndex = this.biomeIndex;
       for (let i = this.biomeIndex + 1; i < this.config.biomes.length; i++) {
         const candidate = this.config.biomes[i]!;
+        if (candidate.mode === 'creatures') continue;
         if (effectiveTime >= candidate.unlockTimeSec) {
           targetBiomeIndex = i;
         }
@@ -1008,42 +1082,63 @@ export class GameSimulation {
       }
     }
 
-    // B) Advance through the 5 medieval stages inside the current landscape
     const biome = this.getCurrentBiome();
-    let targetStageIdx = this.stageIndex;
-    for (let i = this.stageIndex + 1; i < biome.stages.length; i++) {
-      if (this.landscapeElapsedSec >= biome.stages[i]!.startTimeSec) {
-        targetStageIdx = i;
-      }
-    }
 
-    if (targetStageIdx !== this.stageIndex) {
-      const fromStage = this.getCurrentStage();
-      this.stageIndex = targetStageIdx;
-      const toStage = this.getCurrentStage();
-      this.previousStage = fromStage;
-      this.stageBlend = 0;
+    // B) Infinite Escalating Waves in Monster Siege (30s per wave, 5-wave monster evolution intervals)
+    if (biome.mode === 'creatures') {
+      const targetWave = Math.floor(this.landscapeElapsedSec / SIEGE_WAVE_DURATION_SEC) + 1;
+      if (targetWave > this.siegeWaveNumber) {
+        const fromStage = this.getCurrentStage();
+        this.siegeWaveNumber = targetWave;
+        this.stageIndex = (this.siegeWaveNumber - 1) % biome.stages.length;
+        const toStage = this.getCurrentStage();
+        this.previousStage = fromStage;
+        this.stageBlend = 0;
 
-      // Progression reward: advancing to a new stage/wave restores +1 Fireball charge (up to max)
-      this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
+        // Clear any leftover enemy projectiles right on wave completion so the upgrade pause is clean
+        this.enemyProjectiles.length = 0;
+        this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
 
-      this.emit({
-        type: 'stage_changed',
-        biomeId: biome.id,
-        fromStageId: fromStage.id,
-        toStageId: toStage.id,
-        stageIndex: targetStageIdx,
-        stageName: toStage.name,
-      });
+        this.emit({
+          type: 'stage_changed',
+          biomeId: biome.id,
+          fromStageId: fromStage.id,
+          toStageId: toStage.id,
+          stageIndex: this.stageIndex,
+          stageName: toStage.name,
+          waveNumber: this.siegeWaveNumber,
+          siegeTier: this.getSiegeTier(),
+        });
 
-      // Offer a Roguelike Arcane Boon between waves in Monster Siege mode!
-      if (biome.mode === 'creatures') {
         this.offerBoons();
       }
-    } else if (biome.mode === 'creatures' && this.landscapeElapsedSec >= this.nextEndlessBoonSec) {
-      this.nextEndlessBoonSec += ENDLESS_SIEGE_BOON_INTERVAL_SEC;
-      this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
-      this.offerBoons();
+    } else {
+      // Wall Maze 5-stage progression inside the current landscape
+      let targetStageIdx = this.stageIndex;
+      for (let i = this.stageIndex + 1; i < biome.stages.length; i++) {
+        if (this.landscapeElapsedSec >= biome.stages[i]!.startTimeSec) {
+          targetStageIdx = i;
+        }
+      }
+
+      if (targetStageIdx !== this.stageIndex) {
+        const fromStage = this.getCurrentStage();
+        this.stageIndex = targetStageIdx;
+        const toStage = this.getCurrentStage();
+        this.previousStage = fromStage;
+        this.stageBlend = 0;
+
+        this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
+
+        this.emit({
+          type: 'stage_changed',
+          biomeId: biome.id,
+          fromStageId: fromStage.id,
+          toStageId: toStage.id,
+          stageIndex: targetStageIdx,
+          stageName: toStage.name,
+        });
+      }
     }
 
     // C) Resolve effective Maze Tier from survival time + stage minimum difficulty
@@ -1058,6 +1153,17 @@ export class GameSimulation {
   private syncBiomeDynamics(): void {
     const biome = this.getCurrentBiome();
     const stage = this.getCurrentStage();
+
+    if (biome.mode === 'creatures') {
+      // Smooth infinite per-wave progression (every wave marches faster and rotates brisker)
+      const waveIdx = Math.max(0, this.siegeWaveNumber - 1);
+      const waveRamp = 1 + waveIdx * 0.065;
+      const intraWaveRamp = 1 + Math.min(0.05, (this.landscapeElapsedSec % SIEGE_WAVE_DURATION_SEC) * 0.0016);
+      this.wallSpeed = Math.min(315, biome.baseWallSpeed * waveRamp * intraWaveRamp);
+      this.rotationSpeed = Math.min(0.68, biome.baseRotationSpeed * (0.88 + waveIdx * 0.045));
+      return;
+    }
+
     const timeRamp = 1 + Math.min(this.config.maxSpeedMultiplier - 1, this.elapsedSec * 0.0075);
     const desiredWallSpeed = biome.baseWallSpeed * stage.speedMultiplier * timeRamp;
     this.wallSpeed = Math.min(biome.maxWallSpeed, desiredWallSpeed);
@@ -1145,15 +1251,50 @@ export class GameSimulation {
     trail[0] = angle;
   }
 
-  private advanceObstaclesAndCollide(dt: number, deltaR: number): void {
+  private spawnEnemyProjectile(
+    kind: EnemyProjectileKind,
+    angle: number,
+    distance: number,
+  ): void {
+    const siegeTier = this.getSiegeTier();
+    const speedMul =
+      kind === 'shadow_lance'
+        ? 1.62
+        : kind === 'venom_bolt'
+          ? 1.56
+          : kind === 'bone_arrow'
+            ? 1.52
+            : 1.44;
+    const speed = Math.min(440, this.wallSpeed * (speedMul + Math.min(0.18, (siegeTier - 1) * 0.05)));
+    const radialHalfSize = kind === 'dragon_fire' ? 10 : kind === 'shadow_lance' ? 9 : 7;
+    const angularHalfWidth = kind === 'dragon_fire' ? 0.095 : kind === 'shadow_lance' ? 0.075 : 0.062;
+
+    this.enemyProjectiles.push({
+      id: this.nextEntityId++,
+      kind,
+      angle: normalizeAngle(angle),
+      distance: Math.max(this.config.playerOrbitRadius + 24, distance - 12),
+      speed,
+      radialHalfSize,
+      angularHalfWidth,
+      ageSec: 0,
+    });
+  }
+
+  private advanceObstaclesAndCollide(dt: number, deltaR: number, chillFactor: number): void {
     const playerMinR = this.config.playerOrbitRadius - this.config.playerRadialHalfSize;
     const playerMaxR = this.config.playerOrbitRadius + this.config.playerRadialHalfSize;
     const hitAngleHalf = this.config.playerAngularHalfSize * 0.92;
     const pruneThreshold = this.config.coreRadius * 0.4;
     const isInvuln = this.player.invulnSec > 0;
+    const siegeTier = this.getSiegeTier();
+    const maxEnemyProj = MAX_ENEMY_PROJECTILES_BASE + siegeTier * 2;
+    const minFireDist = this.config.playerOrbitRadius + 86;
+    const maxFireDist = this.config.spawnRadius * 0.90;
 
     let hitWall = false;
     let hitCreature = false;
+    let hitProjectile = false;
     let newlyCleared = 0;
 
     // Advance and compact walls in-place (zero allocation!)
@@ -1209,6 +1350,38 @@ export class GameSimulation {
         c.angle = normalizeAngle(c.angle + (c.angularDrift + weaveVel) * dt);
       }
 
+      // Ranged attack wind-up & release for Skeleton Archers, Dark Knights, Dragons & Tier II+ Skirmishers
+      if (c.rangedKind !== null && (c.telegraphSec > 0 || c.shootCooldown >= 0)) {
+        if (c.telegraphSec > 0) {
+          c.telegraphSec -= dt * (chillFactor < 1 ? 0.65 : 1);
+          if (c.telegraphSec <= 0) {
+            c.telegraphSec = 0;
+            if (c.distance > this.config.playerOrbitRadius + 62) {
+              this.spawnEnemyProjectile(c.rangedKind, c.angle, c.distance);
+              // Tier III+ Abyssal Dragons & Dark Knights fire tight twin-wing volleys!
+              if (
+                siegeTier >= 3 &&
+                (c.kind === 'dragon' || c.kind === 'dark_knight') &&
+                this.enemyProjectiles.length < maxEnemyProj
+              ) {
+                this.spawnEnemyProjectile(c.rangedKind, c.angle + 0.14, c.distance + 8);
+              }
+              this.emit({ type: 'enemy_shot', kind: c.rangedKind });
+              // Reload only if monster stays alive long enough (e.g. chilled or high tier)
+              c.shootCooldown = Math.max(1.85, 2.9 - c.eliteTier * 0.35);
+            } else {
+              c.shootCooldown = -1;
+            }
+          }
+        } else if (c.distance >= minFireDist && c.distance <= maxFireDist) {
+          c.shootCooldown -= dt * (chillFactor < 1 ? 0.6 : 1);
+          if (c.shootCooldown <= 0 && this.enemyProjectiles.length < maxEnemyProj) {
+            c.shootCooldown = 0;
+            c.telegraphSec = ENEMY_TELEGRAPH_DURATION_SEC;
+          }
+        }
+      }
+
       const cInner = c.distance - c.radialHalfSize;
       const cOuter = c.distance + c.radialHalfSize;
       let collidedThisCreature = false;
@@ -1246,12 +1419,53 @@ export class GameSimulation {
     }
     this.creatures.length = creatureWrite;
 
+    // Advance and compact inward enemy projectiles (arrows, shadow lances, dragon fire, venom bolts)
+    if (this.enemyProjectiles.length > 0) {
+      let projWrite = 0;
+      for (let i = 0; i < this.enemyProjectiles.length; i++) {
+        const p = this.enemyProjectiles[i]!;
+        p.distance -= p.speed * chillFactor * dt;
+        p.ageSec += dt;
+
+        const pInner = p.distance - p.radialHalfSize;
+        const pOuter = p.distance + p.radialHalfSize;
+        if (
+          !isInvuln &&
+          !hitCreature &&
+          !hitWall &&
+          !hitProjectile &&
+          pInner <= playerMaxR &&
+          pOuter >= playerMinR &&
+          angularDistance(this.player.angle, p.angle) <= p.angularHalfWidth + hitAngleHalf
+        ) {
+          hitProjectile = true;
+          this.explosions.push({
+            id: this.nextEntityId++,
+            sector: 0,
+            sectorCount: 8,
+            innerDistance: Math.max(this.config.coreRadius * 0.6, p.distance - 10),
+            outerDistance: p.distance + 10,
+            centerAngle: p.angle,
+            element,
+            ageSec: 0,
+            durationSec: WALL_EXPLOSION_DURATION_SEC * 0.65,
+          });
+          continue;
+        }
+
+        if (pOuter > pruneThreshold) {
+          this.enemyProjectiles[projWrite++] = p;
+        }
+      }
+      this.enemyProjectiles.length = projWrite;
+    }
+
     if (newlyCleared > 0) {
       this.wallsCleared += newlyCleared;
       this.emit({ type: 'wall_passed', count: this.wallsCleared });
     }
 
-    if (hitWall || hitCreature) {
+    if (hitWall || hitCreature || hitProjectile) {
       this.applyPlayerDamage();
     }
   }
@@ -1304,7 +1518,12 @@ export class GameSimulation {
       const startDist = Math.max(this.config.spawnRadius, this.spawnFrontier);
 
       if (biome.mode === 'creatures') {
-        const wave = this.creatureDirector.generateNextWave(stage, this.wallSpeed, startDist);
+        const wave = this.creatureDirector.generateNextWave(
+          stage,
+          this.wallSpeed,
+          startDist,
+          this.siegeWaveNumber,
+        );
         for (let i = 0; i < wave.creatures.length; i++) {
           const c = wave.creatures[i]!;
           this.creatures.push({
@@ -1403,16 +1622,16 @@ export class GameSimulation {
         const blastAngle = primary.angle;
         const blastDist = primary.distance;
 
-        // Destroy hit creature + any huddled pack mates inside fireball splash radius
+        // Direct hit deals 2 dmg (slays Tier I & II Elites cleanly); splash deals 1 dmg
         let writeC = 0;
         for (let cIdx = 0; cIdx < this.creatures.length; cIdx++) {
           const c = this.creatures[cIdx]!;
+          const isDirect = cIdx === hitCreatureIndex;
           const isSplashHit =
-            cIdx === hitCreatureIndex ||
+            isDirect ||
             (Math.abs(c.distance - blastDist) <= splashRadial && angularDistance(c.angle, blastAngle) <= splashAngle);
           if (isSplashHit) {
-            this.wallsCleared++;
-            this.recordKill();
+            c.hp -= isDirect ? 2 : 1;
             this.explosions.push({
               id: this.nextEntityId++,
               sector: 0,
@@ -1424,6 +1643,15 @@ export class GameSimulation {
               ageSec: 0,
               durationSec: WALL_EXPLOSION_DURATION_SEC,
             });
+            if (c.hp <= 0) {
+              this.wallsCleared++;
+              this.recordKill();
+            } else {
+              // Surviving Armored Elite staggers back and cancels any ranged shot wind-up
+              c.distance += 14;
+              c.telegraphSec = 0;
+              this.creatures[writeC++] = c;
+            }
           } else {
             this.creatures[writeC++] = c;
           }
@@ -1549,9 +1777,22 @@ export class GameSimulation {
     });
   }
 
-  public injectCreatureForTest(creature: Omit<CreatureEntity, 'id' | 'passed'>): void {
+  public injectCreatureForTest(
+    creature: Omit<
+      CreatureEntity,
+      'id' | 'passed' | 'hp' | 'maxHp' | 'eliteTier' | 'rangedKind' | 'shootCooldown' | 'telegraphSec'
+    > &
+      Partial<Pick<CreatureEntity, 'hp' | 'maxHp' | 'eliteTier' | 'rangedKind' | 'shootCooldown' | 'telegraphSec'>>,
+  ): void {
+    const hp = creature.hp ?? 1;
     this.creatures.push({
       ...creature,
+      hp,
+      maxHp: creature.maxHp ?? hp,
+      eliteTier: creature.eliteTier ?? 0,
+      rangedKind: creature.rangedKind ?? null,
+      shootCooldown: creature.shootCooldown ?? -1,
+      telegraphSec: creature.telegraphSec ?? 0,
       id: this.nextEntityId++,
       passed: false,
     });
@@ -1561,6 +1802,7 @@ export class GameSimulation {
     this.walls.length = 0;
     this.dividers.length = 0;
     this.creatures.length = 0;
+    this.enemyProjectiles.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
     this.frostWaves.length = 0;
@@ -1576,11 +1818,14 @@ export class GameSimulation {
   public getReadonlySnapshot(): SimulationSnapshot {
     const biome = this.getCurrentBiome();
     const stage = this.getCurrentStage();
+    const isCreatureMode = biome.mode === 'creatures';
     const lastStageStart = biome.stages[biome.stages.length - 1]?.startTimeSec ?? 48;
-    const stageProgress = Math.max(0, Math.min(1, this.landscapeElapsedSec / Math.max(1, lastStageStart + 12)));
+    const stageProgress = isCreatureMode
+      ? Math.max(0, Math.min(1, (this.landscapeElapsedSec % SIEGE_WAVE_DURATION_SEC) / SIEGE_WAVE_DURATION_SEC))
+      : Math.max(0, Math.min(1, this.landscapeElapsedSec / Math.max(1, lastStageStart + 12)));
 
     let nextBiomeProgress = stageProgress;
-    if (this.endlessMode && this.biomeIndex < this.config.biomes.length - 1) {
+    if (!isCreatureMode && this.endlessMode && this.biomeIndex < this.config.biomes.length - 1) {
       const nextBiome = this.config.biomes[this.biomeIndex + 1]!;
       const startOffset = this.config.biomes[this.startBiomeIndex]?.unlockTimeSec ?? 0;
       const prevUnlock = Math.max(0, biome.unlockTimeSec - startOffset);
@@ -1614,6 +1859,8 @@ export class GameSimulation {
     snap.biomeIndex = this.biomeIndex;
     snap.biome = biome;
     snap.stageIndex = this.stageIndex;
+    snap.waveNumber = isCreatureMode ? this.siegeWaveNumber : this.stageIndex + 1;
+    snap.siegeTier = isCreatureMode ? this.getSiegeTier() : 1;
     snap.stage = stage;
     snap.previousStage = this.previousStage;
     snap.stageBlend = this.stageBlend;
@@ -1645,6 +1892,7 @@ export class GameSimulation {
       walls: [...this.walls],
       dividers: [...this.dividers],
       creatures: [...this.creatures],
+      enemyProjectiles: [...this.enemyProjectiles],
       fireballs: [...this.fireballs],
       explosions: [...this.explosions],
       frostWaves: [...this.frostWaves],

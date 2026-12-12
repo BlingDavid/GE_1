@@ -2,6 +2,7 @@ import type {
   BiomePalette,
   CreatureEntity,
   DashAfterimage,
+  EnemyProjectile,
   EngineConfig,
   FireballElement,
   FireballProjectile,
@@ -451,6 +452,7 @@ export class CanvasRenderer {
 
     for (let i = 0; i < snapshot.frostWaves.length; i++) this.drawFrostNova(ctx, snapshot.frostWaves[i]!);
     for (let i = 0; i < snapshot.explosions.length; i++) this.drawWallExplosion(ctx, snapshot.explosions[i]!);
+    for (let i = 0; i < snapshot.enemyProjectiles.length; i++) this.drawEnemyProjectile(ctx, snapshot.enemyProjectiles[i]!);
     for (let i = 0; i < snapshot.fireballs.length; i++) this.drawFireball(ctx, snapshot.fireballs[i]!);
     for (let i = 0; i < snapshot.lightningBolts.length; i++) this.drawLightningBolt(ctx, snapshot.lightningBolts[i]!);
 
@@ -841,6 +843,87 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private drawEnemyProjectile(ctx: CanvasRenderingContext2D, proj: EnemyProjectile): void {
+    if (proj.distance > this.config.spawnRadius * 1.02 || proj.distance < this.config.coreRadius * 0.5) return;
+    const px = Math.cos(proj.angle) * proj.distance;
+    const py = Math.sin(proj.angle) * proj.distance;
+
+    ctx.save();
+    ctx.translate(px, py);
+    // Point +X directly INWARD toward the center spellcaster
+    ctx.rotate(proj.angle + Math.PI);
+
+    if (proj.kind === 'bone_arrow') {
+      // Crisp feathered medieval bone arrow with glowing cyan tip
+      ctx.fillStyle = 'rgba(12, 10, 18, 0.72)';
+      ctx.fillRect(-13, -3.5, 24, 7);
+      // Scarlet feather fletching at tail (-X)
+      ctx.fillStyle = '#e63946';
+      ctx.fillRect(-13, -4, 5, 3);
+      ctx.fillRect(-13, 1, 5, 3);
+      // Ivory arrow shaft
+      ctx.fillStyle = '#f5f0dc';
+      ctx.fillRect(-10, -1.5, 17, 3);
+      // Glowing cyan-white arrowhead (+X)
+      ctx.fillStyle = '#63f5ff';
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(5, -4.5);
+      ctx.lineTo(5, 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(6, -1, 4, 2);
+    } else if (proj.kind === 'shadow_lance') {
+      // Piercing obsidian & crimson energy lance hurled by Dark Knights
+      ctx.fillStyle = 'rgba(230, 41, 67, 0.34)';
+      ctx.fillRect(-16, -5.5, 30, 11);
+      ctx.fillStyle = '#24142b';
+      ctx.fillRect(-14, -3, 24, 6);
+      ctx.fillStyle = '#ff3b5c';
+      ctx.fillRect(-12, -1.5, 23, 3);
+      ctx.fillStyle = '#fff0f3';
+      ctx.beginPath();
+      ctx.moveTo(15, 0);
+      ctx.lineTo(6, -4.5);
+      ctx.lineTo(6, 4.5);
+      ctx.closePath();
+      ctx.fill();
+    } else if (proj.kind === 'dragon_fire') {
+      // Blazing orange-gold dragonfire orb
+      const pulse = 1 + Math.sin(proj.ageSec * 28) * 0.12;
+      ctx.fillStyle = 'rgba(255, 92, 28, 0.36)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 12.5 * pulse, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = '#d92818';
+      ctx.fillRect(-10, -6, 16, 12);
+      ctx.fillStyle = '#ff8826';
+      ctx.fillRect(-7, -5, 14, 10);
+      ctx.fillStyle = '#ffe65c';
+      ctx.fillRect(-3, -3.5, 9, 7);
+      ctx.fillStyle = '#fffbe0';
+      ctx.fillRect(1, -2, 4, 4);
+    } else {
+      // Neon-violet venom bolt spat by Shadow Bats (Tier II+)
+      ctx.fillStyle = 'rgba(181, 107, 255, 0.36)';
+      ctx.fillRect(-12, -4.5, 22, 9);
+      ctx.fillStyle = '#7a2ee6';
+      ctx.fillRect(-10, -2.5, 17, 5);
+      ctx.fillStyle = '#d896ff';
+      ctx.fillRect(-6, -1.5, 13, 3);
+      ctx.fillStyle = '#f5ff80';
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(4, -3.5);
+      ctx.lineTo(4, 3.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
   private drawCreature(
     ctx: CanvasRenderingContext2D,
     creature: CreatureEntity,
@@ -884,11 +967,19 @@ export class CanvasRenderer {
     ctx.fillStyle = isFlying ? 'rgba(6, 4, 10, 0.44)' : 'rgba(6, 4, 10, 0.64)';
     ctx.fill();
 
-    // Subtle ground aura for Frost slow or elite monsters (Crimson Dragon & Dark Knight)
+    // Subtle ground aura for Frost slow, Armored Elites (Wave 6+), or boss-class monsters
     if (isChilled) {
       ctx.beginPath();
       ctx.ellipse(0, shadowY - 2, sz * 0.44, sz * 0.22, 0, 0, TWO_PI);
       ctx.fillStyle = 'rgba(112, 226, 255, 0.28)';
+      ctx.fill();
+    } else if (creature.eliteTier > 0) {
+      ctx.beginPath();
+      ctx.ellipse(0, shadowY - 1, sz * 0.44, sz * 0.19, 0, 0, TWO_PI);
+      ctx.strokeStyle = creature.eliteTier >= 2 ? '#ff4d6d' : '#ffd257';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = creature.eliteTier >= 2 ? 'rgba(255, 59, 92, 0.24)' : 'rgba(255, 210, 87, 0.22)';
       ctx.fill();
     } else if (creature.kind === 'dragon') {
       ctx.beginPath();
@@ -910,10 +1001,55 @@ export class CanvasRenderer {
     const stretchY = isFlying ? 1 : 1 + Math.abs(strideWave) * 0.05;
     const stretchX = isFlying ? 1 : 1 - Math.abs(strideWave) * 0.03;
 
+    ctx.save();
     ctx.translate(0, bobY);
     ctx.rotate(faceLeft ? -tilt : tilt);
     ctx.scale((faceLeft ? -1 : 1) * stretchX, stretchY);
     ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
+    ctx.restore();
+
+    // Crisp ranged wind-up telegraph glint right in front of the aiming monster before firing!
+    if (creature.telegraphSec > 0 && creature.rangedKind !== null) {
+      const pulse = 0.7 + 0.3 * Math.sin(this.animClock * 36);
+      const glintColor =
+        creature.rangedKind === 'dragon_fire'
+          ? '#ff9d2e'
+          : creature.rangedKind === 'shadow_lance'
+            ? '#ff3b5c'
+            : creature.rangedKind === 'venom_bolt'
+              ? '#d88aff'
+              : '#75f6ff';
+      const gx = faceLeft ? -sz * 0.34 : sz * 0.34;
+      const gy = bobY - sz * 0.06;
+      const arm = 7.5 * pulse;
+      ctx.fillStyle = glintColor;
+      ctx.fillRect(gx - arm, gy - 1.5, arm * 2, 3);
+      ctx.fillRect(gx - 1.5, gy - arm, 3, arm * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(gx - 2.2, gy - 2.2, 4.4, 4.4);
+    }
+
+    // Crisp Armored Elite HP pips above the monster's head for Wave 6+ multi-hit monsters
+    if (creature.maxHp > 1) {
+      const pipW = 5;
+      const pipGap = 2;
+      const totalW = creature.maxHp * pipW + (creature.maxHp - 1) * pipGap;
+      const startX = -totalW * 0.5;
+      const barY = -sz * 0.54 + bobY;
+      for (let p = 0; p < creature.maxHp; p++) {
+        const x = startX + p * (pipW + pipGap);
+        ctx.fillStyle = '#120a0d';
+        ctx.fillRect(x - 1, barY - 1, pipW + 2, 6);
+        ctx.fillStyle =
+          p < creature.hp
+            ? creature.eliteTier >= 2
+              ? '#ff4d6d'
+              : '#ffd257'
+            : '#3d2a30';
+        ctx.fillRect(x, barY, pipW, 4);
+      }
+    }
+
     ctx.restore();
   }
 

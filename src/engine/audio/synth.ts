@@ -63,6 +63,15 @@ export class AudioSynth {
       case 'boon_picked':
         [392, 523.25, 659.25, 783.99].forEach((n, i) => this.tone('triangle', n, n, 0.065, 0.18, i * 0.045));
         break;
+      case 'enemy_shot':
+        if (event.kind === 'dragon_fire') {
+          this.tone('sawtooth', 320, 150, 0.05, 0.14);
+        } else if (event.kind === 'shadow_lance') {
+          this.tone('triangle', 680, 240, 0.05, 0.12);
+        } else {
+          this.tone('triangle', 840, 420, 0.04, 0.08);
+        }
+        break;
       case 'wall_destroyed':
       case 'creature_slain':
         this.playWallExplosion();

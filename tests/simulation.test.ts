@@ -639,13 +639,14 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(afterDash.player.invulnSec).toBeGreaterThan(0.35);
     expect(afterDash.dashGhosts.length).toBe(4);
 
-    // 4. Advancing into Wave 2 (10s) offers 3 Roguelike Boons and pauses in 'boon' phase until picked
+    // 4. Advancing into Wave 2 (30s) offers 3 Roguelike Upgrades and pauses in 'boon' phase until picked
     sim.clearObstaclesForTest();
-    while (sim.getSnapshot().phase === 'playing' && sim.getSnapshot().elapsedSec < 11) {
+    while (sim.getSnapshot().phase === 'playing' && sim.getSnapshot().elapsedSec < 31) {
       sim.step(1 / 240, IDLE);
     }
     const boonSnap = sim.getSnapshot();
     expect(boonSnap.phase).toBe('boon');
+    expect(boonSnap.waveNumber).toBe(2);
     expect(boonSnap.pendingBoons.length).toBe(3);
 
     expect(sim.pickBoon(0)).toBe(true);
@@ -703,9 +704,9 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(snap.player.maxHp).toBe(5);
     expect(snap.player.hp).toBe(5);
 
-    // 6. Arcane Aegis grants shield; when full HP (5/5) + shielded, Wave 2 offer excludes heart_mend, heart_vessel, and aegis
+    // 6. Arcane Aegis grants shield; when full HP (5/5) + shielded, Wave 2 (30s) offer excludes heart_mend, heart_vessel, and aegis
     expect(sim.applyBoonForTest('aegis')).toBe(true);
-    while (sim.getSnapshot().phase === 'playing' && sim.getSnapshot().elapsedSec < 11) {
+    while (sim.getSnapshot().phase === 'playing' && sim.getSnapshot().elapsedSec < 31) {
       sim.clearObstaclesForTest();
       sim.step(1 / 240, IDLE);
     }
@@ -715,5 +716,70 @@ describe('GameSimulation headless 144fps+ multi-stage core', () => {
     expect(offered.some((b) => b.id === 'heart_mend')).toBe(false);
     expect(offered.some((b) => b.id === 'heart_vessel')).toBe(false);
     expect(offered.some((b) => b.id === 'aegis')).toBe(false);
+  });
+
+  it('supports infinite 30s waves, 5-wave monster tier escalation, and ranged enemy attacks with Frost Nova counterplay', () => {
+    const config = createDefaultGameConfig(7777);
+    const siegeIndex = config.biomes.findIndex((b) => b.id === 'monster_siege');
+    const sim = new GameSimulation(config);
+    sim.setStartBiome(siegeIndex, false);
+    sim.setAutoPickBoons(true);
+    sim.startRun(7777);
+    sim.clearObstaclesForTest();
+
+    const w1Speed = sim.getSnapshot().wallSpeed;
+    expect(sim.getSnapshot().waveNumber).toBe(1);
+    expect(sim.getSnapshot().siegeTier).toBe(1);
+
+    // Advance 155 seconds cleanly into Wave 6 (Tier II Bloodmoon) — proves infinite waves past 5 and monotonic speed ramp
+    for (let i = 0; i < 155 * 60; i++) {
+      sim.clearObstaclesForTest();
+      sim.step(1 / 60, IDLE);
+    }
+    const w6Snap = sim.getSnapshot();
+    expect(w6Snap.waveNumber).toBe(6);
+    expect(w6Snap.siegeTier).toBe(2);
+    expect(w6Snap.wallSpeed).toBeGreaterThan(w1Speed * 1.25);
+
+    // Inject a ranged Skeleton Archer aimed directly at the wizard and verify telegraph -> arrow shot -> 1 heart damage
+    sim.clearObstaclesForTest();
+    const playerAngle = sim.getSnapshot().player.angle;
+    sim.injectCreatureForTest({
+      kind: 'skeleton',
+      angle: playerAngle,
+      distance: 240,
+      speedMul: 0.4,
+      angularDrift: 0,
+      weaveAmp: 0,
+      weaveFreq: 0,
+      weavePhase: 0,
+      radialHalfSize: 10.5,
+      angularHalfWidth: 0.135,
+      renderSize: 40,
+      stageId: 'ms_skeletons',
+      animTime: 0,
+      hp: 2,
+      maxHp: 2,
+      eliteTier: 1,
+      rangedKind: 'bone_arrow',
+      shootCooldown: 0.05,
+      telegraphSec: 0,
+    });
+
+    // Step 0.7s so the archer telegraphs (0.48s) and fires a bone_arrow projectile
+    let sawTelegraph = false;
+    let sawProjectile = false;
+    for (let i = 0; i < 180; i++) {
+      sim.step(1 / 240, IDLE);
+      const s = sim.getSnapshot();
+      if (s.creatures.some((c) => c.telegraphSec > 0)) sawTelegraph = true;
+      if (s.enemyProjectiles.some((p) => p.kind === 'bone_arrow')) sawProjectile = true;
+    }
+    expect(sawTelegraph).toBe(true);
+    expect(sawProjectile).toBe(true);
+
+    // Frost Nova shatters incoming bone arrows inside the ring
+    expect(sim.castFrostNova()).toBe(true);
+    expect(sim.getSnapshot().enemyProjectiles.length).toBe(0);
   });
 });
