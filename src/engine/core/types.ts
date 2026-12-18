@@ -4,19 +4,48 @@ export type MazeTier = 1 | 2 | 3 | 4;
 
 export type AmbientParticleKind = 'petal' | 'leaf' | 'cloud' | 'sparkle' | 'ember' | 'mist';
 
-export type AdventurerSkin = 'master_wizard' | 'elder_witch';
+export type AdventurerSkin =
+  | 'master_wizard'
+  | 'elder_witch'
+  | 'sun_paladin'
+  | 'shadow_rogue'
+  | 'pyro_berserker'
+  | 'frost_necromancer';
 
-export type FireballElement = 'red' | 'green';
+export type FireballElement = 'red' | 'green' | 'gold' | 'violet' | 'cyan';
 
 export type DifficultyLabel = 'Apprentice' | 'Knight' | 'Warden' | 'Sovereign' | 'Siege';
 
 export type BiomeMode = 'maze' | 'creatures';
 
-export type CreatureKind = 'goblin' | 'skeleton' | 'orc' | 'shadow_bat' | 'dark_knight' | 'dragon';
+export type RegularCreatureKind =
+  | 'goblin'
+  | 'skeleton'
+  | 'orc'
+  | 'shadow_bat'
+  | 'dark_knight'
+  | 'dragon'
+  | 'slime_knight'
+  | 'plague_doctor'
+  | 'gargoyle'
+  | 'dire_wolf'
+  | 'cultist'
+  | 'iron_golem';
+
+export type BossCreatureKind =
+  | 'boss_goblin_king'
+  | 'boss_lich_lord'
+  | 'boss_dread_knight'
+  | 'boss_elder_wyrm';
+
+export type CreatureKind = RegularCreatureKind | BossCreatureKind;
+
+export type BoonRarity = 'common' | 'rare' | 'epic' | 'legendary';
 
 export type BoonId =
   | 'fireball_ammo'
   | 'fireball_blast'
+  | 'fireball_homing'
   | 'orbit_speed'
   | 'dash_haste'
   | 'frost_haste'
@@ -24,9 +53,27 @@ export type BoonId =
   | 'frost_chill'
   | 'lightning_chains'
   | 'lightning_haste'
+  | 'crit_chance'
+  | 'crit_power'
+  | 'arcane_orbs'
+  | 'spell_power'
+  | 'vampiric_soul'
+  | 'gold_greed'
   | 'heart_mend'
   | 'heart_vessel'
-  | 'aegis';
+  | 'aegis'
+  | 'extra_reroll'
+  | 'evo_meteor'
+  | 'evo_absolute_zero'
+  | 'evo_tempest'
+  | 'evo_phantom_blink'
+  | 'evo_blade_ring'
+  | 'evo_phoenix';
+
+export interface BoonRequirement {
+  id: BoonId;
+  minRank: number;
+}
 
 export interface BoonDefinition {
   id: BoonId;
@@ -34,8 +81,92 @@ export interface BoonDefinition {
   tag: string;
   description: string;
   accent: string;
+  rarity: BoonRarity;
   /** Max stackable ranks for permanent upgrades (use 0 for repeatable instant/ward boons) */
   maxRank: number;
+  /** True for Legendary Spell Evolutions unlocked when prerequisite upgrade ranks are met */
+  isEvolution?: boolean;
+  /** Optional prerequisites required before this evolution can be drafted */
+  requires?: readonly BoonRequirement[];
+}
+
+export interface HeroClassDefinition {
+  id: AdventurerSkin;
+  name: string;
+  title: string;
+  passiveName: string;
+  passiveDesc: string;
+  element: FireballElement;
+  accent: string;
+  unlockCostGold: number;
+  unlockHint: string;
+  baseMaxHp: number;
+  baseMaxFireballs: number;
+  speedMul: number;
+  critChance: number;
+  critDamageMul: number;
+  splashScale: number;
+  dashCdMul: number;
+  frostCdMul: number;
+  lightningCdMul: number;
+  frostRadiusBonus: number;
+  frostDurationBonus: number;
+  lightningBonusTargets: number;
+  killsPerCharge: number;
+  startsWithAegis: boolean;
+  goldBonusMul: number;
+}
+
+export interface MetaRunModifiers {
+  bonusMaxHp: number;
+  bonusMaxFireballs: number;
+  speedBonus: number;
+  cooldownReduction: number;
+  critChanceBonus: number;
+  goldMultiplier: number;
+  startingRerolls: number;
+  startWithAegis: boolean;
+  ascensionLevel: number;
+}
+
+export interface BossState {
+  id: number;
+  kind: BossCreatureKind;
+  name: string;
+  title: string;
+  hp: number;
+  maxHp: number;
+  phase: 1 | 2;
+}
+
+export type ArenaPickupKind = 'gold' | 'mana_gem' | 'heart_drop';
+
+export interface ArenaPickup {
+  id: number;
+  kind: ArenaPickupKind;
+  angle: number;
+  distance: number;
+  value: number;
+  ageSec: number;
+  maxAgeSec: number;
+}
+
+export interface FloatingText {
+  id: number;
+  angle: number;
+  distance: number;
+  text: string;
+  color: string;
+  scale: number;
+  ageSec: number;
+  durationSec: number;
+}
+
+export interface OrbitingOrb {
+  angle: number;
+  radius: number;
+  element: FireballElement;
+  evolved: boolean;
 }
 
 export interface AbilityState {
@@ -50,6 +181,7 @@ export interface AbilityState {
   frostSlowSec: number;
   killStreakForCharge: number;
   hasAegisShield: boolean;
+  hasPhoenixPact: boolean;
 }
 
 export interface FrostNovaWave {
@@ -59,6 +191,7 @@ export interface FrostNovaWave {
   ageSec: number;
   durationSec: number;
   element: FireballElement;
+  evolved?: boolean;
 }
 
 export interface LightningBolt {
@@ -67,6 +200,7 @@ export interface LightningBolt {
   ageSec: number;
   durationSec: number;
   element: FireballElement;
+  evolved?: boolean;
 }
 
 export interface DashAfterimage {
@@ -235,11 +369,16 @@ export interface RadialDivider {
   stageId: string;
 }
 
-export type EnemyProjectileKind = 'bone_arrow' | 'shadow_lance' | 'dragon_fire' | 'venom_bolt';
+export type EnemyProjectileKind =
+  | 'bone_arrow'
+  | 'shadow_lance'
+  | 'dragon_fire'
+  | 'venom_bolt'
+  | 'arcane_orb';
 
 /**
  * Ranged projectile fired inward by siege monsters (Skeleton bone arrows, Dark Knight shadow lances,
- * Crimson Dragon fire orbs, and Shadow Bat venom bolts).
+ * Crimson Dragon fire orbs, Shadow Bat/Plague Doctor venom bolts, and Cultist/Lich arcane orbs).
  */
 export interface EnemyProjectile {
   id: number;
@@ -259,7 +398,7 @@ export interface EnemyProjectile {
 }
 
 /**
- * Free-roaming medieval creature charging in from any 360° direction around the circular arena.
+ * Free-roaming medieval creature or Siege Boss operating inside the 360° circular arena.
  */
 export interface CreatureEntity {
   id: number;
@@ -288,7 +427,7 @@ export interface CreatureEntity {
   stageId: string;
   /** Animation clock accumulator */
   animTime: number;
-  /** Current hit points (1 for standard, 2-3 for escalated 5-wave Armored Elites) */
+  /** Current hit points (1 for standard, 2-3 for Armored Elites, 16+ for Siege Bosses) */
   hp: number;
   /** Maximum hit points */
   maxHp: number;
@@ -300,16 +439,25 @@ export interface CreatureEntity {
   shootCooldown: number;
   /** Active wind-up telegraph countdown before releasing ranged projectile (0 when idle) */
   telegraphSec: number;
+  /** True for named 5-wave Siege Bosses that orbit at mid-range and unleash volleys */
+  isBoss?: boolean;
+  /** Boss orbit direction & target hold radius */
+  bossOrbitDir?: -1 | 1;
+  bossTargetDist?: number;
+  /** Brief hit flash timer (seconds) when damaged */
+  hitFlashSec?: number;
+  /** Remaining poison/hex burn duration (Elder Witch passive) */
+  poisonSec?: number;
   /** Whether the creature has already passed the player's orbit */
   passed: boolean;
 }
 
 /**
- * Outward-flying wizard fireball projectile that destroys the incoming wall or creature directly ahead.
+ * Outward-flying hero spell projectile that destroys incoming walls or damages creatures & bosses.
  */
 export interface FireballProjectile {
   id: number;
-  /** World-frame angle locked at cast time */
+  /** World-frame angle locked at cast time (curves gently when Homing is upgraded) */
   angle: number;
   /** Current radial distance from center (world units) */
   distance: number;
@@ -319,14 +467,16 @@ export interface FireballProjectile {
   radius: number;
   /** Angular collision half-width (radians) */
   angularHalfWidth: number;
-  /** Fireball color element ('red' for Master Wizard, 'green' for Elder Witch) */
+  /** Elemental color theme */
   element: FireballElement;
+  /** True when Meteor Cataclysm evolution is active */
+  evolved?: boolean;
   /** Animation phase accumulator */
   ageSec: number;
 }
 
 /**
- * Fiery explosion effect left behind where a fireball obliterated a curved wall or creature.
+ * Fiery explosion effect left behind where a spell obliterated a curved wall or creature.
  */
 export interface WallExplosion {
   id: number;
@@ -365,11 +515,11 @@ export interface PlayerState {
   alive: boolean;
   /** Remaining hearts (1 hit = 1 heart gone) */
   hp: number;
-  /** Max hearts (starts at 3, can increase via Heart Vessel upgrade) */
+  /** Max hearts (starts at 3-4 by class, can increase via Heart Vessel / Armory) */
   maxHp: number;
   /** Remaining post-hit or Arcane Dash invulnerability seconds */
   invulnSec: number;
-  /** Selected adventurer sprite skin */
+  /** Selected hero class skin */
   skin: AdventurerSkin;
   /** Ring buffer of recent angles for magic/scarf motion ribbon rendering */
   trail: number[];
@@ -384,7 +534,12 @@ export type EngineEvent =
   | { type: 'lightning_cast'; chainedCount: number }
   | { type: 'enemy_shot'; kind: EnemyProjectileKind }
   | { type: 'wall_destroyed'; sector: number; distance: number; remainingCharges: number }
-  | { type: 'creature_slain'; kind: CreatureKind; distance: number; remainingCharges: number }
+  | { type: 'creature_slain'; kind: CreatureKind; distance: number; remainingCharges: number; isCrit?: boolean }
+  | { type: 'boss_spawned'; boss: BossState; waveNumber: number }
+  | { type: 'boss_slain'; kind: BossCreatureKind; name: string; goldBonus: number; waveNumber: number }
+  | { type: 'pickup_collected'; kind: ArenaPickupKind; value: number }
+  | { type: 'evolution_unlocked'; boon: BoonDefinition }
+  | { type: 'phoenix_revive'; hpRestored: number }
   | { type: 'boon_offered'; options: readonly BoonDefinition[] }
   | { type: 'boon_picked'; boon: BoonDefinition }
   | {
@@ -425,6 +580,14 @@ export interface SimulationSnapshot {
   bestTimeSec: number;
   wallsCleared: number;
   kills: number;
+  goldEarned: number;
+  comboCount: number;
+  maxCombo: number;
+  comboTimerSec: number;
+  rerollsLeft: number;
+  ascensionLevel: number;
+  bossesSlain: number;
+  critChance: number;
   fireballCharges: number;
   maxFireballCharges: number;
   abilities: Readonly<AbilityState>;
@@ -450,6 +613,7 @@ export interface SimulationSnapshot {
   screenShake: number;
   hitFlash: number;
   player: Readonly<PlayerState>;
+  boss: Readonly<BossState> | null;
   walls: readonly WallSegment[];
   dividers: readonly RadialDivider[];
   creatures: readonly CreatureEntity[];
@@ -459,8 +623,13 @@ export interface SimulationSnapshot {
   frostWaves: readonly FrostNovaWave[];
   lightningBolts: readonly LightningBolt[];
   dashGhosts: readonly DashAfterimage[];
+  pickups: readonly ArenaPickup[];
+  floatingTexts: readonly FloatingText[];
+  orbitingOrbs: readonly OrbitingOrb[];
   pendingBoons: readonly BoonDefinition[];
   activeBoons: readonly BoonId[];
+  evolutionsUnlocked: readonly BoonId[];
+  speciesSlainThisRun: Readonly<Record<string, number>>;
   endlessMode: boolean;
   seed: number;
 }

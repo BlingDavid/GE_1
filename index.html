@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta
       name="description"
-      content="GE_1 Wildward — 144fps+ 64-bit medieval 360-degree action roguelike where you dodge and battle monster hordes with arcane spells, 3 hearts, and wave boons."
+      content="GE_1 Wildward — 144fps+ 64-bit medieval 360-degree action roguelike with 6 Hero Classes, 5-Wave Siege Bosses, Legendary Spell Evolutions, Citadel Armory, Bestiary, Ascension, and Daily Challenges."
     />
     <title>GE_1 — Wildward: Monster Siege</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -19,7 +19,7 @@
     <main class="viewport" aria-label="GE_1 Game Viewport">
       <canvas id="game-canvas" class="game-canvas" aria-label="Circular medieval pixel-art game canvas"></canvas>
 
-      <!-- Minimal In-Game Pixel HUD -->
+      <!-- In-Game Medieval Roguelike HUD -->
       <header id="hud" class="hud hidden" aria-live="off">
         <div class="hud-group hud-left">
           <div class="hud-biome">
@@ -27,8 +27,10 @@
             <span id="hud-tier-label" class="hud-tier">Siege · 360° Horde</span>
           </div>
           <div class="hud-stage-row">
-            <span id="hud-stage-label" class="hud-stage">Wave 1/5 · Goblin Raid</span>
+            <span id="hud-stage-label" class="hud-stage">Wave 1 · Goblin Raid</span>
             <span id="hud-kills" class="hud-kills">SLAIN 0</span>
+            <span id="hud-gold" class="hud-gold" title="Gold Earned This Run">🪙 0g</span>
+            <span id="hud-combo" class="hud-combo hidden" aria-live="off">COMBO x2!</span>
           </div>
           <div class="biome-progress-track" aria-hidden="true">
             <div id="hud-biome-progress" class="biome-progress-fill"></div>
@@ -39,6 +41,17 @@
           <div id="hud-timer" class="hud-timer">00.00</div>
           <div id="hud-hearts" class="hud-hearts" aria-label="Player Hearts"></div>
           <div class="hud-best">BEST <span id="hud-best-time">00.00</span></div>
+
+          <!-- Top-Center Siege Boss Health Bar -->
+          <div id="boss-hud" class="boss-hud hidden" aria-label="Siege Boss Health">
+            <div class="boss-hud-header">
+              <span id="boss-hud-name" class="boss-hud-name">KING GRIMGUT · GOBLIN WARLORD</span>
+              <span id="boss-hp-text" class="boss-hp-text mono">HP 16 / 16</span>
+            </div>
+            <div class="boss-hp-track" role="progressbar" aria-valuemin="0" aria-valuemax="16" aria-valuenow="16">
+              <div id="boss-hp-fill" class="boss-hp-fill"></div>
+            </div>
+          </div>
         </div>
 
         <div class="hud-group hud-right">
@@ -97,69 +110,215 @@
         <span id="perf-text">144 FPS · 0.5ms</span>
       </aside>
 
-      <!-- Mid-Run Wave / Stage Shift Banner -->
+      <!-- Mid-Run Wave / Stage / Boss / Evolution Shift Banner -->
       <div id="biome-toast" class="biome-toast hidden" role="status" aria-live="polite">
         <span id="biome-toast-kicker" class="biome-toast-kicker">WAVE 2</span>
         <strong id="biome-toast-title" class="biome-toast-title">Skeleton Horde</strong>
       </div>
 
-      <!-- Title Overlay: Monster Siege Main Game + Wall Maze Minigame -->
-      <section id="overlay-title" class="overlay-card" aria-label="Start Menu">
-        <div class="title-header">
-          <p class="engine-mark">GE_1 · 64-BIT ACTION ROGUELIKE</p>
-          <h1>WILDWARD</h1>
-          <p class="subtitle">
-            Battle 360° medieval monster hordes with <strong>3 Hearts</strong>, <strong>4 Arcane Spells</strong>, and roguelike <strong>Wave Boons</strong> — from Goblins &amp; Skeletons to Dark Knights &amp; Crimson Dragons.
-          </p>
+      <!-- Live Golden Achievement Toast -->
+      <aside id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite">
+        <span id="ach-toast-icon" class="ach-toast-icon" aria-hidden="true">⚔</span>
+        <div class="ach-toast-body">
+          <span class="ach-toast-kicker">ACHIEVEMENT UNLOCKED</span>
+          <strong id="ach-toast-title" class="ach-toast-title">First Blood</strong>
         </div>
+        <span id="ach-toast-reward" class="ach-toast-reward mono">+30g</span>
+      </aside>
 
-        <div class="mode-selector" role="group" aria-label="Spellcaster Selection">
-          <div class="selector-row">
-            <span class="selector-label">Choose Spellcaster</span>
+      <!-- Tabbed Medieval Roguelike Citadel Hub -->
+      <section id="overlay-title" class="overlay-card overlay-hub" aria-label="Wildward Citadel Hub">
+        <!-- Hub Top Bar -->
+        <div class="hub-topbar">
+          <div class="hub-brand">
+            <p class="engine-mark">GE_1 · 64-BIT ACTION ROGUELIKE</p>
+            <h1>WILDWARD</h1>
           </div>
-          <div id="skin-buttons" class="skin-grid"></div>
-        </div>
-
-        <div class="mode-selector" role="group" aria-label="Main Game Mode">
-          <div class="selector-row">
-            <span class="selector-label">Main Mode · Monster Siege</span>
-            <span class="selector-pill">3 Hearts · 4 Spells · Boons</span>
+          <div class="hub-badges">
+            <div id="hub-gold-badge" class="hub-badge hub-badge-gold" title="Citadel Gold Treasury">
+              <span class="badge-icon" aria-hidden="true">💰</span>
+              <span id="hub-gold-amount" class="mono">0g</span>
+            </div>
+            <div id="hub-asc-badge" class="hub-badge hub-badge-asc" title="Active Siege Ascension Tier">
+              ASC 0
+            </div>
           </div>
-          <div id="siege-hero-slot" class="siege-hero-slot"></div>
         </div>
 
-        <div class="actions-row">
-          <button id="btn-play" class="btn-primary" type="button">Play Monster Siege</button>
-          <button id="btn-watch-ai" class="btn-secondary" type="button">Watch AI Run</button>
-        </div>
+        <!-- 5 Clean Hub Navigation Tabs -->
+        <nav class="hub-tabs" role="tablist" aria-label="Citadel Hub Navigation">
+          <button id="tab-btn-play" class="hub-tab active" type="button" role="tab" aria-selected="true" data-tab="play">
+            PLAY
+          </button>
+          <button id="tab-btn-armory" class="hub-tab" type="button" role="tab" aria-selected="false" data-tab="armory">
+            ARMORY <span id="tab-armory-dot" class="tab-dot hidden" aria-hidden="true"></span>
+          </button>
+          <button id="tab-btn-bestiary" class="hub-tab" type="button" role="tab" aria-selected="false" data-tab="bestiary">
+            BESTIARY <span id="tab-bestiary-count" class="tab-count mono">0/16</span>
+          </button>
+          <button id="tab-btn-grimoire" class="hub-tab" type="button" role="tab" aria-selected="false" data-tab="grimoire">
+            GRIMOIRE
+          </button>
+          <button id="tab-btn-achievements" class="hub-tab" type="button" role="tab" aria-selected="false" data-tab="achievements">
+            ACHIEVEMENTS <span id="tab-ach-count" class="tab-count mono">0/16</span>
+          </button>
+        </nav>
 
-        <div class="mode-selector minigame-section" role="group" aria-label="Wall Maze Minigame">
-          <div class="selector-row">
-            <span class="selector-label minigame-label">Bonus Minigame · Wall Maze Realms</span>
-            <label class="endless-toggle" for="toggle-endless">
-              <input id="toggle-endless" type="checkbox" checked />
-              <span>Endless Odyssey</span>
-            </label>
+        <!-- TAB 1: PLAY -->
+        <div id="panel-play" class="hub-panel" role="tabpanel" aria-labelledby="tab-btn-play">
+          <div class="mode-selector" role="group" aria-label="Hero Class Selection">
+            <div class="selector-row">
+              <span class="selector-label">Choose Hero Class</span>
+              <span id="hero-unlock-summary" class="selector-pill mono">3 / 6 UNLOCKED</span>
+            </div>
+            <div id="skin-buttons" class="skin-grid hero-grid"></div>
           </div>
-          <div id="biome-buttons" class="biome-grid minigame-grid"></div>
+
+          <div class="mode-selector" role="group" aria-label="Monster Siege Mode & Modifiers">
+            <div class="selector-row">
+              <span class="selector-label">Main Mode · Monster Siege</span>
+              <span class="selector-pill">5-Wave Bosses · Evolutions · Gold</span>
+            </div>
+            <div id="siege-hero-slot" class="siege-hero-slot"></div>
+
+            <!-- Ascension Selector & Daily Challenge Toggle -->
+            <div class="siege-modifiers-bar">
+              <div class="ascension-control">
+                <div class="asc-row">
+                  <span class="asc-label">ASCENSION</span>
+                  <div class="asc-stepper">
+                    <button id="btn-asc-dec" class="step-btn" type="button" aria-label="Decrease Ascension">−</button>
+                    <span id="asc-level-display" class="asc-value mono">ASC 0</span>
+                    <button id="btn-asc-inc" class="step-btn" type="button" aria-label="Increase Ascension">+</button>
+                  </div>
+                  <span id="asc-gold-bonus" class="asc-gold-bonus mono">+0% GOLD</span>
+                </div>
+                <p id="asc-desc" class="asc-desc">Standard Siege — Baseline monster speed, Boss HP, and ranged cadence.</p>
+              </div>
+
+              <button id="btn-daily-run" class="daily-toggle-btn" type="button" aria-pressed="false">
+                <span class="daily-top">
+                  <span class="daily-kicker">☀ DAILY CHALLENGE</span>
+                  <span id="daily-state-pill" class="daily-state-pill">OFF</span>
+                </span>
+                <span id="daily-seed-label" class="daily-seed-label mono">DAILY 2026-12-18</span>
+                <span id="daily-best-label" class="daily-best-label">Deterministic seed · +Achievement</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="actions-row">
+            <button id="btn-play" class="btn-primary" type="button">Play Monster Siege</button>
+            <button id="btn-watch-ai" class="btn-secondary" type="button">Watch AI</button>
+          </div>
+
+          <div class="mode-selector minigame-section" role="group" aria-label="Wall Maze Minigame">
+            <div class="selector-row">
+              <span class="selector-label minigame-label">Wall Maze Minigame · Classic Realms</span>
+              <label class="endless-toggle" for="toggle-endless">
+                <input id="toggle-endless" type="checkbox" checked />
+                <span>Endless Odyssey</span>
+              </label>
+            </div>
+            <div id="biome-buttons" class="biome-grid minigame-grid"></div>
+          </div>
+
+          <div class="controls-strip" aria-label="Controls">
+            <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Steer</span>
+            <span><kbd>Space</kbd> Fireball</span>
+            <span><kbd>Q</kbd> Frost Nova</span>
+            <span><kbd>E</kbd> Dash</span>
+            <span><kbd>R</kbd> Lightning / Reroll</span>
+            <span><kbd>B</kbd> AI · <kbd>P</kbd> Pause</span>
+          </div>
         </div>
 
-        <div class="controls-strip" aria-label="Controls">
-          <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Steer</span>
-          <span><kbd>Space</kbd> Fireball</span>
-          <span><kbd>Q</kbd> Frost Nova</span>
-          <span><kbd>E</kbd> Dash</span>
-          <span><kbd>R</kbd> Lightning</span>
-          <span><kbd>B</kbd> AI · <kbd>P</kbd> Pause</span>
+        <!-- TAB 2: ARMORY -->
+        <div id="panel-armory" class="hub-panel hidden" role="tabpanel" aria-labelledby="tab-btn-armory">
+          <div class="panel-header-bar">
+            <div>
+              <h2 class="panel-title">Citadel Armory</h2>
+              <p class="panel-sub">Permanent run-start upgrades forged with Gold. Refund freely anytime.</p>
+            </div>
+            <div class="panel-header-actions">
+              <span id="armory-total-ranks" class="selector-pill mono">0 RANKS</span>
+              <button id="btn-armory-refund" class="btn-refund" type="button">Refund All Gold</button>
+            </div>
+          </div>
+          <div id="armory-grid" class="armory-grid"></div>
+        </div>
+
+        <!-- TAB 3: BESTIARY -->
+        <div id="panel-bestiary" class="hub-panel hidden" role="tabpanel" aria-labelledby="tab-btn-bestiary">
+          <div class="panel-header-bar">
+            <div>
+              <h2 class="panel-title">Monster &amp; Boss Bestiary</h2>
+              <p class="panel-sub">Slay monsters and 5-wave Siege Bosses to chronicle every species in Wildward.</p>
+            </div>
+            <span id="bestiary-progress" class="selector-pill mono">0 / 16 DISCOVERED</span>
+          </div>
+          <div id="bestiary-grid" class="bestiary-grid"></div>
+        </div>
+
+        <!-- TAB 4: GRIMOIRE -->
+        <div id="panel-grimoire" class="hub-panel hidden" role="tabpanel" aria-labelledby="tab-btn-grimoire">
+          <div class="panel-header-bar">
+            <div>
+              <h2 class="panel-title">Arcane Grimoire &amp; Evolutions</h2>
+              <p class="panel-sub">Stack prerequisite Wave Upgrades to unlock Legendary Spell Evolutions mid-run.</p>
+            </div>
+            <span class="selector-pill mono">6 EVOLUTIONS</span>
+          </div>
+          <div class="grimoire-spells-strip">
+            <div class="grimoire-spell-chip"><kbd>SPC</kbd> <strong>Fireball</strong> — High-splash arcane blast; refills via kills &amp; waves.</div>
+            <div class="grimoire-spell-chip"><kbd>Q</kbd> <strong>Frost Nova</strong> — Shatters close foes &amp; chills the arena.</div>
+            <div class="grimoire-spell-chip"><kbd>E</kbd> <strong>Arcane Dash</strong> — Invulnerable blink-slash through enemies.</div>
+            <div class="grimoire-spell-chip"><kbd>R</kbd> <strong>Chain Lightning</strong> — Arcs across 4+ targets with burst damage.</div>
+          </div>
+          <div id="grimoire-evolutions" class="grimoire-grid"></div>
+        </div>
+
+        <!-- TAB 5: ACHIEVEMENTS -->
+        <div id="panel-achievements" class="hub-panel hidden" role="tabpanel" aria-labelledby="tab-btn-achievements">
+          <div class="lifetime-stats-bar" aria-label="Lifetime Statistics">
+            <div class="life-stat">
+              <span class="life-label">RUNS</span>
+              <strong id="life-runs" class="life-val mono">0</strong>
+            </div>
+            <div class="life-stat">
+              <span class="life-label">TOTAL SLAIN</span>
+              <strong id="life-kills" class="life-val mono">0</strong>
+            </div>
+            <div class="life-stat">
+              <span class="life-label">BEST WAVE</span>
+              <strong id="life-wave" class="life-val mono">—</strong>
+            </div>
+            <div class="life-stat">
+              <span class="life-label">BOSSES DEFEATED</span>
+              <strong id="life-bosses" class="life-val mono">0</strong>
+            </div>
+            <div class="life-stat">
+              <span class="life-label">MILESTONES</span>
+              <strong id="life-ach-count" class="life-val mono">0 / 16</strong>
+            </div>
+          </div>
+          <div id="achievements-grid" class="achievements-grid"></div>
         </div>
       </section>
 
       <!-- Roguelike Wave Boon Draft Overlay -->
       <section id="overlay-boon" class="overlay-card overlay-boon hidden" aria-label="Choose an Arcane Upgrade">
         <div class="boon-header">
-          <p class="engine-mark">WAVE SURVIVED · ROGUELIKE UPGRADE</p>
-          <h2>Choose 1 Upgrade</h2>
-          <p class="subtitle">Pick one focused upgrade (<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>) to stack onto your build.</p>
+          <div class="boon-header-row">
+            <div>
+              <p class="engine-mark">WAVE SURVIVED · ROGUELIKE UPGRADE</p>
+              <h2>Choose 1 Upgrade</h2>
+            </div>
+            <button id="btn-boon-reroll" class="btn-reroll" type="button" title="Reroll Upgrade Choices (R)">
+              🎲 Reroll (R) · 1 left
+            </button>
+          </div>
+          <p class="subtitle">Pick one focused upgrade (<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>) or press <kbd>R</kbd> to reroll.</p>
         </div>
         <div id="boon-cards" class="boon-grid"></div>
         <div id="boon-build-strip" class="boon-build-strip hidden" aria-label="Current Build"></div>
@@ -176,9 +335,9 @@
         </div>
       </section>
 
-      <!-- Game Over Overlay -->
-      <section id="overlay-gameover" class="overlay-card overlay-compact hidden" aria-label="Run Complete">
-        <p id="gameover-record" class="record-banner hidden">NEW PERSONAL BEST</p>
+      <!-- Rich Post-Run Breakdown Overlay -->
+      <section id="overlay-gameover" class="overlay-card overlay-gameover hidden" aria-label="Run Complete">
+        <p id="gameover-record" class="record-banner hidden">★ NEW PERSONAL BEST ★</p>
         <h2>Spellcaster Fallen</h2>
         <p id="gameover-biome" class="subtitle">Monster Siege — Goblin Raid</p>
 
@@ -193,7 +352,7 @@
           </div>
           <div class="stat-item">
             <dt id="stat-tier-label">Wave Reached</dt>
-            <dd id="stat-tier" class="mono">1 / 5</dd>
+            <dd id="stat-tier" class="mono">Wave 1</dd>
           </div>
           <div class="stat-item">
             <dt id="stat-walls-label">Monsters Slain</dt>
@@ -201,9 +360,26 @@
           </div>
         </dl>
 
+        <dl class="stats-spoils-grid" aria-label="Run Spoils">
+          <div class="stat-item stat-gold-item">
+            <dt>Gold Earned</dt>
+            <dd id="stat-gold" class="mono">+0g</dd>
+          </div>
+          <div class="stat-item stat-combo-item">
+            <dt>Max Combo</dt>
+            <dd id="stat-combo" class="mono">x0</dd>
+          </div>
+          <div class="stat-item stat-boss-item">
+            <dt>Bosses Slain</dt>
+            <dd id="stat-bosses" class="mono">0</dd>
+          </div>
+        </dl>
+
+        <div id="gameover-unlocks" class="gameover-unlocks hidden" aria-label="New Unlocks and Achievements"></div>
+
         <div class="actions-stack">
           <button id="btn-retry" class="btn-primary" type="button">Fight Again (Space)</button>
-          <button id="btn-menu-gameover" class="btn-ghost" type="button">Main Menu</button>
+          <button id="btn-menu-gameover" class="btn-ghost" type="button">Return to Citadel Hub</button>
         </div>
       </section>
 

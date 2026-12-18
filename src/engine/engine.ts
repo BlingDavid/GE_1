@@ -2,6 +2,7 @@ import type {
   AdventurerSkin,
   EngineConfig,
   EngineEvent,
+  MetaRunModifiers,
   PerformanceMetrics,
   SimulationSnapshot,
 } from './core/types';
@@ -86,7 +87,9 @@ export class GE1Engine {
       },
       onCastLightning: () => {
         const snap = this.simulation.getReadonlySnapshot();
-        if (snap.phase === 'gameover' || snap.phase === 'paused') {
+        if (snap.phase === 'boon') {
+          this.rerollBoons();
+        } else if (snap.phase === 'gameover' || snap.phase === 'paused') {
           this.startRun();
         } else {
           this.castChainLightning();
@@ -149,6 +152,11 @@ export class GE1Engine {
     this.notifyHud(this.simulation.getReadonlySnapshot(), true);
   }
 
+  public setMetaModifiers(mods: Partial<MetaRunModifiers>): void {
+    this.simulation.setMetaModifiers(mods);
+    this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+  }
+
   public setStartBiome(biomeIndex: number, endlessMode: boolean): void {
     this.simulation.setStartBiome(biomeIndex, endlessMode);
     this.notifyHud(this.simulation.getReadonlySnapshot(), true);
@@ -208,6 +216,15 @@ export class GE1Engine {
       this.notifyHud(this.simulation.getReadonlySnapshot(), true);
     }
     return picked;
+  }
+
+  public rerollBoons(): boolean {
+    this.audio.unlock();
+    const rerolled = this.simulation.rerollBoons();
+    if (rerolled) {
+      this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+    }
+    return rerolled;
   }
 
   public togglePause(): void {

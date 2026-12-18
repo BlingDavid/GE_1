@@ -1,9 +1,13 @@
 import type {
   AbilityState,
   AdventurerSkin,
+  ArenaPickup,
+  ArenaPickupKind,
   BiomeDefinition,
   BoonDefinition,
   BoonId,
+  BossCreatureKind,
+  BossState,
   CreatureEntity,
   DashAfterimage,
   EnemyProjectile,
@@ -12,11 +16,14 @@ import type {
   EngineEvent,
   FireballElement,
   FireballProjectile,
+  FloatingText,
   FrostNovaWave,
   GamePhase,
   InputState,
   LightningBolt,
   MazeTier,
+  MetaRunModifiers,
+  OrbitingOrb,
   PlayerState,
   RadialDivider,
   SimulationSnapshot,
@@ -34,9 +41,10 @@ import {
   normalizeAngle,
   shortestAngleDelta,
 } from '../math/polar';
-import { CreatureWaveDirector } from '../maze/creatures';
+import { CreatureWaveDirector, createSiegeBoss, type SiegeBossMeta } from '../maze/creatures';
 import { MazeDirector, resolveEffectiveMazeTier } from '../maze/generator';
-import { ROGUELIKE_BOONS } from '../../game/boons';
+import { ROGUELIKE_BOONS, areBoonRequirementsMet } from '../../game/boons';
+import { getHeroClass } from '../../game/classes';
 
 export type EngineEventListener = (event: EngineEvent) => void;
 
@@ -46,7 +54,13 @@ export const SIEGE_WAVE_DURATION_SEC = 30;
 const DEFAULT_TRAIL_LENGTH = 10;
 const STAGE_CROSSFADE_SEC = 2.2;
 const DEFAULT_MAX_HP = 3;
-const MAX_HP_CAP = 5;
+const MAX_HP_CAP = 6;
+const MAX_FIREBALL_CAP = 12;
+const MAX_FLOATING_TEXTS = 24;
+const MAX_PICKUPS = 28;
+const COMBO_WINDOW_SEC = 3.5;
+const POISON_DURATION_SEC = 3.0;
+const POISON_TICK_INTERVAL_SEC = 1.2;
 const HIT_INVULN_SEC = 1.35;
 const SHIELD_INVULN_SEC = 0.95;
 const DEFAULT_MAX_FIREBALL_CHARGES = 5;
@@ -67,6 +81,17 @@ const LIGHTNING_DURATION_SEC = 0.34;
 const KILLS_PER_FIREBALL_CHARGE = 6;
 const ENEMY_TELEGRAPH_DURATION_SEC = 0.48;
 const MAX_ENEMY_PROJECTILES_BASE = 6;
+const DEFAULT_META_MODIFIERS: MetaRunModifiers = {
+  bonusMaxHp: 0,
+  bonusMaxFireballs: 0,
+  speedBonus: 0,
+  cooldownReduction: 0,
+  critChanceBonus: 0,
+  goldMultiplier: 1,
+  startingRerolls: 1,
+  startWithAegis: false,
+  ascensionLevel: 0,
+};
 
 function validateConfig(config: EngineConfig): void {
   if (!config.biomes || config.biomes.length === 0) {
@@ -120,7 +145,14 @@ export class GameSimulation {
   private bestTimeSec = 0;
   private wallsCleared = 0;
   private kills = 0;
+  private goldEarned = 0;
+  private comboCount = 0;
+  private maxCombo = 0;
+  private comboTimerSec = 0;
+  private rerollsLeft = 1;
+  private bossesSlain = 0;
   private killStreakForCharge = 0;
+  private killsPerCharge = KILLS_PER_FIREBALL_CHARGE;
   private siegeWaveNumber = 1;
   private mazeTier: MazeTier = 1;
 
@@ -139,6 +171,7 @@ export class GameSimulation {
   private nextEntityId = 1;
   private spawnFrontier = 0;
   private selectedSkin: AdventurerSkin = 'master_wizard';
+  private metaModifiers: MetaRunModifiers = { ...DEFAULT_META_MODIFIERS };
 
   private readonly baseMaxHp: number;
   private readonly baseMaxFireballCharges: number;
@@ -153,13 +186,44 @@ export class GameSimulation {
   private lightningMaxCd = LIGHTNING_BASE_CD;
   private frostSlowSec = 0;
   private hasAegisShield = false;
+  private hasPhoenixPact = false;
+  private phoenixReviveUsed = false;
 
-  // Roguelike Boon upgrade modifiers (reset each run)
+  // Roguelike Boon & Hero Class modifiers (reset each run)
   private fireballSplashScale = 1;
+  private fireballHomingRank = 0;
   private playerSpeedMultiplier = 1;
   private frostRadiusBonus = 0;
   private frostDurationBonus = 0;
   private lightningMaxTargets = 4;
+  private critChance = 0.1;
+  private critDamageMul = 2.0;
+  private spellPowerBonus = 0;
+  private vampiricRank = 0;
+  private vampiricKillCounter = 0;
+  private goldBonusMul = 1;
+  private orbitingOrbCount = 0;
+  private orbitingOrbPhase = 0;
+
+  // Legendary Spell Evolution flags (reset each run)
+  private hasEvoMeteor = false;
+  private hasEvoAbsoluteZero = false;
+  private hasEvoTempest = false;
+  private hasEvoPhantomBlink = false;
+  private hasEvoBladeRing = false;
+
+  // Active 5-Wave Siege Boss tracking
+  private activeBossMeta: (SiegeBossMeta & { id: number }) | null = null;
+  private bossOrbitSwitchTimer = 0;
+  private readonly bossView: BossState = {
+    id: 0,
+    kind: 'boss_goblin_king',
+    name: '',
+    title: '',
+    hp: 0,
+    maxHp: 0,
+    phase: 1,
+  };
 
   private player: PlayerState = {
     angle: Math.PI / 6,
@@ -186,6 +250,7 @@ export class GameSimulation {
     frostSlowSec: 0,
     killStreakForCharge: 0,
     hasAegisShield: false,
+    hasPhoenixPact: false,
   };
 
   private walls: WallSegment[] = [];
@@ -197,8 +262,14 @@ export class GameSimulation {
   private frostWaves: FrostNovaWave[] = [];
   private lightningBolts: LightningBolt[] = [];
   private dashGhosts: DashAfterimage[] = [];
+  private pickups: ArenaPickup[] = [];
+  private floatingTexts: FloatingText[] = [];
+  private orbitingOrbs: OrbitingOrb[] = [];
   private pendingBoons: BoonDefinition[] = [];
   private activeBoons: BoonId[] = [];
+  private evolutionsUnlocked: BoonId[] = [];
+  private readonly boonRanks = new Map<BoonId, number>();
+  private speciesSlainThisRun: Record<string, number> = {};
 
   /** Reusable snapshot container to prevent per-frame object allocations at 144fps+ */
   private readonly reusableSnapshot: SimulationSnapshot;
@@ -236,6 +307,14 @@ export class GameSimulation {
       bestTimeSec: 0,
       wallsCleared: 0,
       kills: 0,
+      goldEarned: 0,
+      comboCount: 0,
+      maxCombo: 0,
+      comboTimerSec: 0,
+      rerollsLeft: this.rerollsLeft,
+      ascensionLevel: 0,
+      bossesSlain: 0,
+      critChance: this.critChance,
       fireballCharges: this.fireballCharges,
       maxFireballCharges: this.maxFireballCharges,
       abilities: this.abilitiesView,
@@ -257,6 +336,7 @@ export class GameSimulation {
       screenShake: 0,
       hitFlash: 0,
       player: this.player,
+      boss: null,
       walls: this.walls,
       dividers: this.dividers,
       creatures: this.creatures,
@@ -266,13 +346,41 @@ export class GameSimulation {
       frostWaves: this.frostWaves,
       lightningBolts: this.lightningBolts,
       dashGhosts: this.dashGhosts,
+      pickups: this.pickups,
+      floatingTexts: this.floatingTexts,
+      orbitingOrbs: this.orbitingOrbs,
       pendingBoons: this.pendingBoons,
       activeBoons: this.activeBoons,
+      evolutionsUnlocked: this.evolutionsUnlocked,
+      speciesSlainThisRun: this.speciesSlainThisRun,
       endlessMode: true,
       seed: this.seed,
     };
 
     this.syncBiomeDynamics();
+  }
+
+  public setMetaModifiers(mods: Partial<MetaRunModifiers>): void {
+    const merged: MetaRunModifiers = {
+      ...DEFAULT_META_MODIFIERS,
+      ...this.metaModifiers,
+      ...mods,
+    };
+    this.metaModifiers = {
+      bonusMaxHp: Math.max(0, Math.floor(merged.bonusMaxHp)),
+      bonusMaxFireballs: Math.max(0, Math.floor(merged.bonusMaxFireballs)),
+      speedBonus: Math.max(0, Math.min(0.6, merged.speedBonus)),
+      cooldownReduction: Math.max(0, Math.min(0.5, merged.cooldownReduction)),
+      critChanceBonus: Math.max(0, Math.min(0.6, merged.critChanceBonus)),
+      goldMultiplier: Math.max(0.5, merged.goldMultiplier),
+      startingRerolls: Math.max(0, Math.floor(merged.startingRerolls)),
+      startWithAegis: Boolean(merged.startWithAegis),
+      ascensionLevel: Math.max(0, Math.min(10, Math.floor(merged.ascensionLevel))),
+    };
+    if (this.phase === 'title') {
+      this.rerollsLeft = this.metaModifiers.startingRerolls;
+      this.syncBiomeDynamics();
+    }
   }
 
   public setAutoPickBoons(enabled: boolean): void {
@@ -330,7 +438,7 @@ export class GameSimulation {
   }
 
   private getElement(): FireballElement {
-    return this.player.skin === 'elder_witch' ? 'green' : 'red';
+    return getHeroClass(this.player.skin).element;
   }
 
   public startRun(seed?: number): void {
@@ -342,11 +450,18 @@ export class GameSimulation {
     this.landscapeElapsedSec = 0;
     this.wallsCleared = 0;
     this.kills = 0;
+    this.goldEarned = 0;
+    this.comboCount = 0;
+    this.maxCombo = 0;
+    this.comboTimerSec = 0;
+    this.bossesSlain = 0;
     this.killStreakForCharge = 0;
     this.siegeWaveNumber = 1;
 
     const biome = this.getCurrentBiome();
     const stage = this.getCurrentStage();
+    const hero = getHeroClass(this.selectedSkin);
+    const meta = this.metaModifiers;
     this.previousStage = stage;
     this.stageBlend = 1;
     this.mazeTier = stage.minMazeTier;
@@ -369,26 +484,64 @@ export class GameSimulation {
     this.frostWaves.length = 0;
     this.lightningBolts.length = 0;
     this.dashGhosts.length = 0;
+    this.pickups.length = 0;
+    this.floatingTexts.length = 0;
+    this.orbitingOrbs.length = 0;
     this.pendingBoons.length = 0;
     this.activeBoons.length = 0;
+    this.evolutionsUnlocked.length = 0;
+    this.boonRanks.clear();
+    this.speciesSlainThisRun = {};
+    this.reusableSnapshot.speciesSlainThisRun = this.speciesSlainThisRun;
+    this.activeBossMeta = null;
+    this.bossOrbitSwitchTimer = 0;
 
-    // Reset roguelike modifiers & abilities
-    this.maxFireballCharges = this.baseMaxFireballCharges;
-    this.fireballCharges = this.maxFireballCharges;
+    // Wire Hero Class & Meta Citadel Armory modifiers
+    const metaCdMul = Math.max(0.4, 1 - meta.cooldownReduction);
+    const startMaxHp = Math.min(MAX_HP_CAP, Math.max(1, hero.baseMaxHp + meta.bonusMaxHp));
+    const startMaxFireballs = Math.min(
+      MAX_FIREBALL_CAP,
+      Math.max(0, hero.baseMaxFireballs + meta.bonusMaxFireballs),
+    );
+
+    this.maxFireballCharges = startMaxFireballs;
+    this.fireballCharges = startMaxFireballs;
     this.fireballCooldownSec = 0;
-    this.frostNovaMaxCd = FROST_NOVA_BASE_CD;
+    this.frostNovaMaxCd = Math.max(1.8, FROST_NOVA_BASE_CD * metaCdMul * hero.frostCdMul);
     this.frostNovaCd = 0;
-    this.dashMaxCd = DASH_BASE_CD;
+    this.dashMaxCd = Math.max(0.9, DASH_BASE_CD * metaCdMul * hero.dashCdMul);
     this.dashCd = 0;
-    this.lightningMaxCd = LIGHTNING_BASE_CD;
+    this.lightningMaxCd = Math.max(2.0, LIGHTNING_BASE_CD * metaCdMul * hero.lightningCdMul);
     this.lightningCd = 0;
     this.frostSlowSec = 0;
-    this.hasAegisShield = false;
-    this.fireballSplashScale = 1;
-    this.playerSpeedMultiplier = 1;
-    this.frostRadiusBonus = 0;
-    this.frostDurationBonus = 0;
-    this.lightningMaxTargets = 4;
+    this.hasAegisShield = hero.startsWithAegis || meta.startWithAegis;
+    this.hasPhoenixPact = false;
+    this.phoenixReviveUsed = false;
+
+    this.fireballSplashScale = hero.splashScale;
+    this.fireballHomingRank = 0;
+    this.playerSpeedMultiplier = hero.speedMul + meta.speedBonus;
+    this.frostRadiusBonus = hero.frostRadiusBonus;
+    this.frostDurationBonus = hero.frostDurationBonus;
+    this.lightningMaxTargets = 4 + hero.lightningBonusTargets;
+    this.killsPerCharge = hero.killsPerCharge;
+    this.critChance = Math.min(0.95, Math.max(0, hero.critChance + meta.critChanceBonus));
+    this.critDamageMul = hero.critDamageMul;
+    this.spellPowerBonus = 0;
+    this.vampiricRank = 0;
+    this.vampiricKillCounter = 0;
+    this.goldBonusMul = hero.goldBonusMul * meta.goldMultiplier;
+    this.rerollsLeft = meta.startingRerolls;
+
+    this.hasEvoMeteor = false;
+    this.hasEvoAbsoluteZero = false;
+    this.hasEvoTempest = false;
+    this.hasEvoPhantomBlink = false;
+    this.hasEvoBladeRing = false;
+
+    // Frost Necromancer signature passive: starts with 1 Orbiting Rune Orb
+    this.orbitingOrbCount = hero.id === 'frost_necromancer' ? 1 : 0;
+    this.orbitingOrbPhase = 0;
     this.nextEntityId = 1;
 
     const initialAngle = getSectorArc(0, biome.sectors).center;
@@ -397,14 +550,15 @@ export class GameSimulation {
     this.player.facing = 1;
     this.player.animTime = 0;
     this.player.alive = true;
-    this.player.hp = this.baseMaxHp;
-    this.player.maxHp = this.baseMaxHp;
+    this.player.hp = startMaxHp;
+    this.player.maxHp = startMaxHp;
     this.player.invulnSec = 0;
     this.player.skin = this.selectedSkin;
     for (let i = 0; i < DEFAULT_TRAIL_LENGTH; i++) {
       this.player.trail[i] = initialAngle;
     }
 
+    this.syncOrbitingOrbs();
     this.mazeDirector.reset(this.seed ^ 0x51f15e, 0);
     this.creatureDirector.reset(this.seed ^ 0x2c9e1f, initialAngle);
     this.syncBiomeDynamics();
@@ -417,13 +571,151 @@ export class GameSimulation {
     this.emit({ type: 'run_started', biomeId: biome.id, stageId: stage.id, seed: this.seed });
   }
 
-  private recordKill(): void {
+  private getEffectiveGoldMultiplier(): number {
+    const comboBonus = 1 + Math.min(2.0, this.comboCount * 0.05);
+    const ascensionBonus = 1 + this.metaModifiers.ascensionLevel * 0.15;
+    return this.goldBonusMul * comboBonus * ascensionBonus;
+  }
+
+  private rollSpellDamage(baseDamage: number): { damage: number; isCrit: boolean } {
+    const totalBase = baseDamage + this.spellPowerBonus;
+    const isCrit = this.critChance > 0 && this.rng.next() < this.critChance;
+    const damage = isCrit ? Math.max(totalBase + 1, Math.round(totalBase * this.critDamageMul)) : totalBase;
+    return { damage, isCrit };
+  }
+
+  private spawnFloatingText(
+    angle: number,
+    distance: number,
+    text: string,
+    color: string,
+    scale = 1,
+    durationSec = 0.85,
+  ): void {
+    if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
+      this.floatingTexts.shift();
+    }
+    this.floatingTexts.push({
+      id: this.nextEntityId++,
+      angle: normalizeAngle(angle),
+      distance,
+      text,
+      color,
+      scale,
+      ageSec: 0,
+      durationSec,
+    });
+  }
+
+  private spawnPickup(kind: ArenaPickupKind, angle: number, distance: number, value: number): void {
+    if (this.pickups.length >= MAX_PICKUPS) {
+      return;
+    }
+    this.pickups.push({
+      id: this.nextEntityId++,
+      kind,
+      angle: normalizeAngle(angle),
+      distance: Math.max(this.config.playerOrbitRadius + 8, distance),
+      value,
+      ageSec: 0,
+      maxAgeSec: 10,
+    });
+  }
+
+  private syncOrbitingOrbs(): void {
+    const count = Math.max(0, Math.min(4, this.orbitingOrbCount));
+    const orbitR = this.config.playerOrbitRadius + 24;
+    const element = this.getElement();
+    while (this.orbitingOrbs.length < count) {
+      this.orbitingOrbs.push({
+        angle: 0,
+        radius: orbitR,
+        element,
+        evolved: this.hasEvoBladeRing,
+      });
+    }
+    this.orbitingOrbs.length = count;
+    for (let i = 0; i < count; i++) {
+      const orb = this.orbitingOrbs[i]!;
+      orb.angle = normalizeAngle(this.orbitingOrbPhase + (i * TWO_PI) / count);
+      orb.radius = orbitR;
+      orb.element = element;
+      orb.evolved = this.hasEvoBladeRing;
+    }
+  }
+
+  private recordKill(creature?: CreatureEntity): void {
     this.kills++;
+    this.comboCount++;
+    if (this.comboCount > this.maxCombo) {
+      this.maxCombo = this.comboCount;
+    }
+    this.comboTimerSec = COMBO_WINDOW_SEC;
+
+    if (creature) {
+      this.speciesSlainThisRun[creature.kind] = (this.speciesSlainThisRun[creature.kind] ?? 0) + 1;
+      if (creature.isBoss) {
+        this.bossesSlain++;
+        const siegeTier = this.getSiegeTier();
+        const goldBonus = Math.max(1, Math.round(80 * siegeTier * this.getEffectiveGoldMultiplier()));
+        this.goldEarned += goldBonus;
+        const bossName = this.activeBossMeta?.name ?? 'Siege Boss';
+        // Drop 4 Gold coins + 1 Mana Gem around the defeated Boss
+        for (let g = 0; g < 4; g++) {
+          const offsetAngle = creature.angle + (g - 1.5) * 0.22;
+          this.spawnPickup('gold', offsetAngle, creature.distance + (g % 2) * 14, 10 * siegeTier);
+        }
+        this.spawnPickup('mana_gem', creature.angle, creature.distance - 10, 1);
+        this.spawnFloatingText(creature.angle, creature.distance, 'BOSS SLAIN!', '#ffd85c', 1.45, 1.35);
+        this.activeBossMeta = null;
+        this.screenShake = Math.max(this.screenShake, 0.85);
+        this.emit({
+          type: 'boss_slain',
+          kind: creature.kind as BossCreatureKind,
+          name: bossName,
+          goldBonus,
+          waveNumber: this.siegeWaveNumber,
+        });
+      } else {
+        // Small immediate kill bounty + Arena Pickup drop chance
+        const killGold = Math.max(1, Math.round((1 + creature.eliteTier) * this.getEffectiveGoldMultiplier()));
+        this.goldEarned += killGold;
+        const dropRoll = this.rng.next();
+        if (dropRoll < 0.35) {
+          this.spawnPickup('gold', creature.angle, creature.distance, this.rng.nextInt(4, 10));
+        } else if (dropRoll < 0.43) {
+          this.spawnPickup('mana_gem', creature.angle, creature.distance, 1);
+        } else if (dropRoll < 0.46 && this.player.hp < this.player.maxHp) {
+          this.spawnPickup('heart_drop', creature.angle, creature.distance, 1);
+        }
+      }
+    }
+
     this.killStreakForCharge++;
-    if (this.killStreakForCharge >= KILLS_PER_FIREBALL_CHARGE) {
+    if (this.killStreakForCharge >= this.killsPerCharge) {
       this.killStreakForCharge = 0;
       if (this.fireballCharges < this.maxFireballCharges) {
         this.fireballCharges++;
+      }
+    }
+
+    // Vampiric Soul (Sanguine Chalice): restore +1 Heart every 28 / 22 / 16 kills
+    if (this.vampiricRank > 0) {
+      const vampThreshold = this.vampiricRank === 1 ? 28 : this.vampiricRank === 2 ? 22 : 16;
+      this.vampiricKillCounter++;
+      if (this.vampiricKillCounter >= vampThreshold) {
+        this.vampiricKillCounter = 0;
+        if (this.player.hp < this.player.maxHp) {
+          this.player.hp++;
+          this.spawnFloatingText(
+            this.player.angle,
+            this.config.playerOrbitRadius + 16,
+            '+1 ♥',
+            '#ff5268',
+            1.15,
+            0.95,
+          );
+        }
       }
     }
   }
@@ -441,15 +733,17 @@ export class GameSimulation {
 
     this.fireballCharges--;
     this.fireballCooldownSec = FIREBALL_COOLDOWN_SEC;
+    const evolved = this.hasEvoMeteor;
 
     this.fireballs.push({
       id: this.nextEntityId++,
       angle: this.player.angle,
       distance: this.config.playerOrbitRadius + this.config.playerRadialHalfSize * 0.6,
       speed: FIREBALL_SPEED,
-      radius: FIREBALL_RADIUS,
-      angularHalfWidth: FIREBALL_ANGULAR_HALF_WIDTH,
+      radius: evolved ? FIREBALL_RADIUS * 1.45 : FIREBALL_RADIUS,
+      angularHalfWidth: evolved ? FIREBALL_ANGULAR_HALF_WIDTH * 1.35 : FIREBALL_ANGULAR_HALF_WIDTH,
       element: this.getElement(),
+      evolved,
       ageSec: 0,
     });
 
@@ -470,15 +764,23 @@ export class GameSimulation {
     const slowDuration = FROST_SLOW_BASE_SEC + this.frostDurationBonus;
     this.frostSlowSec = Math.max(this.frostSlowSec, slowDuration);
 
-    const shatterRadius = 172 + this.frostRadiusBonus;
+    const evolved = this.hasEvoAbsoluteZero;
+    const shatterRadius = 172 + this.frostRadiusBonus + (evolved ? 48 : 0);
+    const baseDmg = evolved ? 4 : 2;
     const element = this.getElement();
+    const applyWitchPoison = this.player.skin === 'elder_witch';
     let shatteredCount = 0;
 
     let writeC = 0;
     for (let i = 0; i < this.creatures.length; i++) {
       const c = this.creatures[i]!;
       if (c.distance <= shatterRadius) {
-        c.hp -= 2;
+        const { damage, isCrit } = this.rollSpellDamage(baseDmg);
+        c.hp -= damage;
+        c.hitFlashSec = 0.16;
+        if (isCrit) {
+          this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.25);
+        }
         this.explosions.push({
           id: this.nextEntityId++,
           sector: 0,
@@ -493,11 +795,14 @@ export class GameSimulation {
         if (c.hp <= 0) {
           shatteredCount++;
           this.wallsCleared++;
-          this.recordKill();
+          this.recordKill(c);
         } else {
-          // Knock back surviving Armored Champion & interrupt any ranged wind-up
-          c.distance += 24;
+          // Knock back surviving Armored Champion (gentle for Bosses) & interrupt any ranged wind-up
+          c.distance += c.isBoss ? 10 : 24;
           c.telegraphSec = 0;
+          if (applyWitchPoison) {
+            c.poisonSec = POISON_DURATION_SEC;
+          }
           this.creatures[writeC++] = c;
         }
       } else {
@@ -506,30 +811,38 @@ export class GameSimulation {
     }
     this.creatures.length = writeC;
 
-    // Frost Nova also shatters incoming enemy arrows/lances/fireballs inside the blast ring!
+    // Frost Nova shatters incoming enemy projectiles inside the blast ring (arena-wide when Absolute Zero evolved!)
     if (this.enemyProjectiles.length > 0) {
-      let writeP = 0;
-      for (let i = 0; i < this.enemyProjectiles.length; i++) {
-        const p = this.enemyProjectiles[i]!;
-        if (p.distance <= shatterRadius + 18) {
-          shatteredCount++;
-        } else {
-          this.enemyProjectiles[writeP++] = p;
+      if (evolved) {
+        shatteredCount += this.enemyProjectiles.length;
+        this.enemyProjectiles.length = 0;
+      } else {
+        let writeP = 0;
+        for (let i = 0; i < this.enemyProjectiles.length; i++) {
+          const p = this.enemyProjectiles[i]!;
+          if (p.distance <= shatterRadius + 18) {
+            shatteredCount++;
+          } else {
+            this.enemyProjectiles[writeP++] = p;
+          }
         }
+        this.enemyProjectiles.length = writeP;
       }
-      this.enemyProjectiles.length = writeP;
     }
 
     this.frostWaves.push({
       id: this.nextEntityId++,
       radius: this.config.playerOrbitRadius,
-      maxRadius: Math.min(this.config.spawnRadius * 0.92, shatterRadius + 95),
+      maxRadius: evolved
+        ? this.config.spawnRadius * 0.96
+        : Math.min(this.config.spawnRadius * 0.92, shatterRadius + 95),
       ageSec: 0,
       durationSec: FROST_NOVA_DURATION_SEC,
       element,
+      evolved,
     });
 
-    this.screenShake = Math.max(this.screenShake, 0.28);
+    this.screenShake = Math.max(this.screenShake, evolved ? 0.42 : 0.28);
     this.emit({ type: 'frost_nova_cast', shatteredCount });
     return true;
   }
@@ -548,26 +861,46 @@ export class GameSimulation {
     const startAngle = this.player.angle;
     const endAngle = normalizeAngle(startAngle + dir * DASH_ANGLE_STEP);
     const element = this.getElement();
+    const applyWitchPoison = this.player.skin === 'elder_witch';
+    const dashBaseDmg = this.player.skin === 'shadow_rogue' ? 3 : 2;
+    const ghostAngles: number[] = [];
 
     for (let g = 0; g < 4; g++) {
       const frac = g / 4;
+      const gAngle = normalizeAngle(startAngle + dir * DASH_ANGLE_STEP * frac);
+      ghostAngles.push(gAngle);
       this.dashGhosts.push({
         id: this.nextEntityId++,
-        angle: normalizeAngle(startAngle + dir * DASH_ANGLE_STEP * frac),
+        angle: gAngle,
         ageSec: 0,
         durationSec: DASH_GHOST_DURATION_SEC * (0.7 + frac * 0.35),
         element,
       });
+      if (this.hasEvoPhantomBlink) {
+        this.explosions.push({
+          id: this.nextEntityId++,
+          sector: 0,
+          sectorCount: 8,
+          innerDistance: Math.max(this.config.coreRadius * 0.7, this.config.playerOrbitRadius - 18),
+          outerDistance: this.config.playerOrbitRadius + 46,
+          centerAngle: gAngle,
+          element,
+          ageSec: 0,
+          durationSec: WALL_EXPLOSION_DURATION_SEC * 0.9,
+        });
+      }
     }
 
-    // Slay any creature caught along the blink arc near the wizard's orbit
+    // Slay any creature caught along the blink arc (and Phantom Blink afterimage detonations)
     const blinkBandInner = this.config.playerOrbitRadius - 30;
     const blinkBandOuter = this.config.playerOrbitRadius + 46;
+    const phantomBandOuter = this.config.playerOrbitRadius + 96;
     let slainCount = 0;
     let writeC = 0;
     for (let i = 0; i < this.creatures.length; i++) {
       const c = this.creatures[i]!;
       let hitByDash = false;
+      let hitByPhantomBurst = false;
       if (c.distance >= blinkBandInner && c.distance <= blinkBandOuter) {
         const distFromStart =
           dir === 1 ? normalizeAngle(c.angle - startAngle) : normalizeAngle(startAngle - c.angle);
@@ -575,8 +908,21 @@ export class GameSimulation {
           hitByDash = true;
         }
       }
-      if (hitByDash) {
-        c.hp -= 2;
+      if (!hitByDash && this.hasEvoPhantomBlink && c.distance >= blinkBandInner && c.distance <= phantomBandOuter) {
+        for (let g = 0; g < ghostAngles.length; g++) {
+          if (angularDistance(c.angle, ghostAngles[g]!) <= c.angularHalfWidth + 0.34) {
+            hitByPhantomBurst = true;
+            break;
+          }
+        }
+      }
+      if (hitByDash || hitByPhantomBurst) {
+        const { damage, isCrit } = this.rollSpellDamage(hitByDash ? dashBaseDmg : 2);
+        c.hp -= damage;
+        c.hitFlashSec = 0.16;
+        if (isCrit) {
+          this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.25);
+        }
         this.explosions.push({
           id: this.nextEntityId++,
           sector: 0,
@@ -591,9 +937,14 @@ export class GameSimulation {
         if (c.hp <= 0) {
           slainCount++;
           this.wallsCleared++;
-          this.recordKill();
+          this.recordKill(c);
         } else {
-          c.distance += 18;
+          if (!c.isBoss) {
+            c.distance += 18;
+          }
+          if (applyWitchPoison) {
+            c.poisonSec = POISON_DURATION_SEC;
+          }
           this.creatures[writeC++] = c;
         }
       } else {
@@ -641,6 +992,9 @@ export class GameSimulation {
     }
 
     const element = this.getElement();
+    const evolved = this.hasEvoTempest;
+    const baseDmg = evolved ? 3 : 2;
+    const applyWitchPoison = this.player.skin === 'elder_witch';
     const orbitR = this.config.playerOrbitRadius;
     const playerX = Math.cos(this.player.angle) * orbitR;
     const playerY = Math.sin(this.player.angle) * orbitR;
@@ -671,8 +1025,9 @@ export class GameSimulation {
       let curY = Math.sin(cur.angle) * cur.distance;
       points.push({ x: curX, y: curY });
 
-      // Greedily chain to nearby monsters within 165 world units
-      const chainRangeSq = 165 * 165;
+      // Greedily chain to nearby monsters within 165 world units (200 when evolved)
+      const chainRange = evolved ? 200 : 165;
+      const chainRangeSq = chainRange * chainRange;
       while (hitIndices.size < this.lightningMaxTargets) {
         let nextIdx = -1;
         let minSq = chainRangeSq;
@@ -700,7 +1055,12 @@ export class GameSimulation {
       for (let i = 0; i < this.creatures.length; i++) {
         const c = this.creatures[i]!;
         if (hitIndices.has(i)) {
-          c.hp -= 2;
+          const { damage, isCrit } = this.rollSpellDamage(baseDmg);
+          c.hp -= damage;
+          c.hitFlashSec = 0.16;
+          if (isCrit) {
+            this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.25);
+          }
           this.explosions.push({
             id: this.nextEntityId++,
             sector: 0,
@@ -714,9 +1074,12 @@ export class GameSimulation {
           });
           if (c.hp <= 0) {
             this.wallsCleared++;
-            this.recordKill();
+            this.recordKill(c);
           } else {
             c.telegraphSec = 0;
+            if (applyWitchPoison) {
+              c.poisonSec = POISON_DURATION_SEC;
+            }
             this.creatures[writeC++] = c;
           }
         } else {
@@ -729,15 +1092,16 @@ export class GameSimulation {
         id: this.nextEntityId++,
         points,
         ageSec: 0,
-        durationSec: LIGHTNING_DURATION_SEC,
+        durationSec: evolved ? LIGHTNING_DURATION_SEC * 1.25 : LIGHTNING_DURATION_SEC,
         element,
+        evolved,
       });
-      this.screenShake = Math.max(this.screenShake, 0.34);
+      this.screenShake = Math.max(this.screenShake, evolved ? 0.44 : 0.34);
       this.emit({ type: 'lightning_cast', chainedCount: hitIndices.size });
       return true;
     }
 
-    // Wall Maze minigame fallback: shatter up to 2 closest incoming walls
+    // Wall Maze minigame fallback: shatter closest incoming wall
     let hitWallIdx = -1;
     let bestWallDist = Number.POSITIVE_INFINITY;
     for (let i = 0; i < this.walls.length; i++) {
@@ -762,6 +1126,7 @@ export class GameSimulation {
       ageSec: 0,
       durationSec: LIGHTNING_DURATION_SEC,
       element,
+      evolved,
     });
     this.explosions.push({
       id: this.nextEntityId++,
@@ -796,6 +1161,22 @@ export class GameSimulation {
   }
 
   /**
+   * Consumes 1 Upgrade Draft Reroll while in 'boon' phase to draft 3 fresh eligible cards.
+   */
+  public rerollBoons(): boolean {
+    if (this.phase !== 'boon' || this.rerollsLeft <= 0) {
+      return false;
+    }
+    this.rerollsLeft--;
+    const previousIds = new Set<BoonId>(this.pendingBoons.map((b) => b.id));
+    const offered = this.draftBoonOptions(previousIds);
+    this.pendingBoons.length = 0;
+    for (const b of offered) this.pendingBoons.push(b);
+    this.emit({ type: 'boon_offered', options: [...this.pendingBoons] });
+    return true;
+  }
+
+  /**
    * Test helper: applies a specific BoonId directly to verify single-stat upgrade behavior.
    */
   public applyBoonForTest(id: BoonId): boolean {
@@ -806,56 +1187,82 @@ export class GameSimulation {
   }
 
   private getBoonRank(id: BoonId): number {
-    let count = 0;
-    for (let i = 0; i < this.activeBoons.length; i++) {
-      if (this.activeBoons[i] === id) count++;
-    }
-    return count;
+    return this.boonRanks.get(id) ?? 0;
   }
 
   private isBoonEligible(boon: BoonDefinition): boolean {
     if (boon.maxRank > 0 && this.getBoonRank(boon.id) >= boon.maxRank) {
       return false;
     }
+    if (boon.requires && !areBoonRequirementsMet(boon, this.boonRanks)) {
+      return false;
+    }
     if (boon.id === 'heart_mend') return this.player.hp < this.player.maxHp;
     if (boon.id === 'heart_vessel') return this.player.maxHp < MAX_HP_CAP;
     if (boon.id === 'aegis') return !this.hasAegisShield;
+    if (boon.id === 'arcane_orbs') return this.orbitingOrbCount < 4;
+    if (boon.id === 'fireball_ammo') return this.maxFireballCharges < MAX_FIREBALL_CAP;
+    if (boon.id === 'evo_phoenix') return !this.hasPhoenixPact && !this.phoenixReviveUsed;
     return true;
   }
 
   private applyBoon(boon: BoonDefinition): void {
     this.activeBoons.push(boon.id);
+    this.boonRanks.set(boon.id, (this.boonRanks.get(boon.id) ?? 0) + 1);
+
     switch (boon.id) {
       case 'fireball_ammo':
-        this.maxFireballCharges = Math.min(10, this.maxFireballCharges + 1);
+        this.maxFireballCharges = Math.min(MAX_FIREBALL_CAP, this.maxFireballCharges + 1);
         this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
         break;
       case 'fireball_blast':
-        this.fireballSplashScale = Math.min(2.2, +(this.fireballSplashScale + 0.3).toFixed(2));
+        this.fireballSplashScale = Math.min(3.2, +(this.fireballSplashScale + 0.3).toFixed(2));
+        break;
+      case 'fireball_homing':
+        this.fireballHomingRank = Math.min(3, this.fireballHomingRank + 1);
         break;
       case 'orbit_speed':
-        this.playerSpeedMultiplier = Math.min(1.65, +(this.playerSpeedMultiplier + 0.14).toFixed(2));
+        this.playerSpeedMultiplier = Math.min(2.1, +(this.playerSpeedMultiplier + 0.14).toFixed(2));
         break;
       case 'dash_haste':
-        this.dashMaxCd = Math.max(1.2, this.dashMaxCd * 0.8);
+        this.dashMaxCd = Math.max(0.9, this.dashMaxCd * 0.8);
         this.dashCd = Math.min(this.dashCd, this.dashMaxCd);
         break;
       case 'frost_haste':
-        this.frostNovaMaxCd = Math.max(2.2, this.frostNovaMaxCd * 0.8);
+        this.frostNovaMaxCd = Math.max(1.8, this.frostNovaMaxCd * 0.8);
         this.frostNovaCd = Math.min(this.frostNovaCd, this.frostNovaMaxCd);
         break;
       case 'frost_radius':
-        this.frostRadiusBonus = Math.min(128, this.frostRadiusBonus + 32);
+        this.frostRadiusBonus = Math.min(180, this.frostRadiusBonus + 32);
         break;
       case 'frost_chill':
-        this.frostDurationBonus = Math.min(6, this.frostDurationBonus + 1.5);
+        this.frostDurationBonus = Math.min(8, this.frostDurationBonus + 1.5);
         break;
       case 'lightning_chains':
-        this.lightningMaxTargets = Math.min(12, this.lightningMaxTargets + 2);
+        this.lightningMaxTargets = Math.min(18, this.lightningMaxTargets + 2);
         break;
       case 'lightning_haste':
-        this.lightningMaxCd = Math.max(2.4, this.lightningMaxCd * 0.8);
+        this.lightningMaxCd = Math.max(2.0, this.lightningMaxCd * 0.8);
         this.lightningCd = Math.min(this.lightningCd, this.lightningMaxCd);
+        break;
+      case 'crit_chance':
+        this.critChance = Math.min(0.95, +(this.critChance + 0.12).toFixed(4));
+        break;
+      case 'crit_power':
+        this.critDamageMul = Math.min(5.0, +(this.critDamageMul + 0.45).toFixed(2));
+        break;
+      case 'arcane_orbs':
+        this.orbitingOrbCount = Math.min(4, this.orbitingOrbCount + 1);
+        this.syncOrbitingOrbs();
+        break;
+      case 'spell_power':
+        this.spellPowerBonus = Math.min(6, this.spellPowerBonus + 1);
+        break;
+      case 'vampiric_soul':
+        this.vampiricRank = Math.min(3, this.vampiricRank + 1);
+        break;
+      case 'gold_greed':
+        this.goldBonusMul = +(this.goldBonusMul + 0.35).toFixed(2);
         break;
       case 'heart_mend':
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
@@ -863,25 +1270,102 @@ export class GameSimulation {
       case 'heart_vessel':
         if (this.player.maxHp < MAX_HP_CAP) {
           this.player.maxHp++;
-          this.player.hp++;
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
         }
         break;
       case 'aegis':
         this.hasAegisShield = true;
         break;
+      case 'extra_reroll':
+        this.rerollsLeft += 2;
+        break;
+      case 'evo_meteor':
+        this.hasEvoMeteor = true;
+        this.fireballSplashScale = Math.min(3.6, +(this.fireballSplashScale + 0.55).toFixed(2));
+        break;
+      case 'evo_absolute_zero':
+        this.hasEvoAbsoluteZero = true;
+        break;
+      case 'evo_tempest':
+        this.hasEvoTempest = true;
+        this.lightningMaxTargets = Math.min(22, this.lightningMaxTargets + 4);
+        break;
+      case 'evo_phantom_blink':
+        this.hasEvoPhantomBlink = true;
+        break;
+      case 'evo_blade_ring':
+        this.hasEvoBladeRing = true;
+        this.syncOrbitingOrbs();
+        break;
+      case 'evo_phoenix':
+        this.hasPhoenixPact = true;
+        break;
+    }
+
+    if (boon.isEvolution) {
+      if (!this.evolutionsUnlocked.includes(boon.id)) {
+        this.evolutionsUnlocked.push(boon.id);
+      }
+      this.spawnFloatingText(
+        this.player.angle,
+        this.config.playerOrbitRadius + 24,
+        `${boon.name.toUpperCase()}!`,
+        boon.accent,
+        1.35,
+        1.25,
+      );
+      this.emit({ type: 'evolution_unlocked', boon });
     }
   }
 
-  private offerBoons(): void {
-    // Filter out maxed-out ranks, full-HP heals, capped hearts, and duplicate Aegis wards
+  private draftBoonOptions(excludeIds?: ReadonlySet<BoonId>): BoonDefinition[] {
     const eligible = ROGUELIKE_BOONS.filter((b) => this.isBoonEligible(b));
-    const pool = eligible.length >= 3 ? eligible : [...ROGUELIKE_BOONS];
-    const copy = [...pool];
+    const freshEligible = excludeIds
+      ? eligible.filter((b) => !excludeIds.has(b.id))
+      : eligible;
+    const primaryPool = freshEligible.length >= 3 ? freshEligible : eligible;
+
+    const readyEvos = primaryPool.filter((b) => b.isEvolution === true);
+    const regularPool = primaryPool.filter((b) => !b.isEvolution);
+
     const offered: BoonDefinition[] = [];
-    while (offered.length < 3 && copy.length > 0) {
-      const idx = this.rng.nextInt(0, copy.length - 1);
-      offered.push(copy.splice(idx, 1)[0]!);
+    // Prioritize surfacing up to 1 ready Legendary Spell Evolution in the 3 drafted cards!
+    if (readyEvos.length > 0) {
+      const evoIdx = this.rng.nextInt(0, readyEvos.length - 1);
+      offered.push(readyEvos[evoIdx]!);
     }
+
+    const regCopy = [...regularPool];
+    while (offered.length < 3 && regCopy.length > 0) {
+      const idx = this.rng.nextInt(0, regCopy.length - 1);
+      offered.push(regCopy.splice(idx, 1)[0]!);
+    }
+
+    // Fallback to any remaining eligible cards (including extra evolutions or previously shown cards)
+    if (offered.length < 3) {
+      const remaining = eligible.filter((b) => !offered.some((o) => o.id === b.id));
+      while (offered.length < 3 && remaining.length > 0) {
+        const idx = this.rng.nextInt(0, remaining.length - 1);
+        offered.push(remaining.splice(idx, 1)[0]!);
+      }
+    }
+
+    // Final safety fallback if nearly every upgrade is maxed
+    if (offered.length < 3) {
+      const fallback = ROGUELIKE_BOONS.filter(
+        (b) => !b.isEvolution && !offered.some((o) => o.id === b.id),
+      );
+      while (offered.length < 3 && fallback.length > 0) {
+        const idx = this.rng.nextInt(0, fallback.length - 1);
+        offered.push(fallback.splice(idx, 1)[0]!);
+      }
+    }
+
+    return offered;
+  }
+
+  private offerBoons(): void {
+    const offered = this.draftBoonOptions();
 
     if (this.autoPickBoons) {
       const chosen = offered[0];
@@ -929,8 +1413,22 @@ export class GameSimulation {
     this.frostWaves.length = 0;
     this.lightningBolts.length = 0;
     this.dashGhosts.length = 0;
+    this.pickups.length = 0;
+    this.floatingTexts.length = 0;
+    this.orbitingOrbs.length = 0;
     this.pendingBoons.length = 0;
     this.activeBoons.length = 0;
+    this.evolutionsUnlocked.length = 0;
+    this.boonRanks.clear();
+    this.speciesSlainThisRun = {};
+    this.reusableSnapshot.speciesSlainThisRun = this.speciesSlainThisRun;
+    this.activeBossMeta = null;
+    this.goldEarned = 0;
+    this.comboCount = 0;
+    this.maxCombo = 0;
+    this.comboTimerSec = 0;
+    this.bossesSlain = 0;
+    this.rerollsLeft = this.metaModifiers.startingRerolls;
     this.fireballCharges = this.baseMaxFireballCharges;
     this.maxFireballCharges = this.baseMaxFireballCharges;
     this.fireballCooldownSec = 0;
@@ -939,6 +1437,9 @@ export class GameSimulation {
     this.lightningCd = 0;
     this.frostSlowSec = 0;
     this.hasAegisShield = false;
+    this.hasPhoenixPact = false;
+    this.phoenixReviveUsed = false;
+    this.orbitingOrbCount = 0;
     this.player.hp = this.baseMaxHp;
     this.player.maxHp = this.baseMaxHp;
     this.player.invulnSec = 0;
@@ -990,6 +1491,13 @@ export class GameSimulation {
     this.frostSlowSec = Math.max(0, this.frostSlowSec - dt);
     this.player.invulnSec = Math.max(0, this.player.invulnSec - dt);
 
+    if (this.comboTimerSec > 0) {
+      this.comboTimerSec = Math.max(0, this.comboTimerSec - dt);
+      if (this.comboTimerSec <= 0) {
+        this.comboCount = 0;
+      }
+    }
+
     this.elapsedSec += dt;
     this.landscapeElapsedSec += dt;
     if (this.elapsedSec > this.bestTimeSec) {
@@ -1027,14 +1535,16 @@ export class GameSimulation {
     // 3. Player orbital steering + forgiving side-slide along curved walls & radial dividers
     this.updatePlayerMovement(dt, input);
 
-    // 4. Advance wizard fireballs & spell FX outward BEFORE lethal collision
+    // 4. Advance wizard fireballs, orbiting familiar orbs, arena pickups & spell FX BEFORE lethal collision
     const chillFactor = this.frostSlowSec > 0 ? (biome.mode === 'creatures' ? 0.45 : 0.65) : 1;
     const deltaR = this.wallSpeed * chillFactor * dt;
     this.advanceFireballs(dt);
+    this.advanceOrbitingOrbs(dt);
+    this.advancePickups(dt);
     this.advanceExplosions(dt, deltaR * 0.55);
     this.advanceSpellFx(dt);
 
-    // 5. Advance walls, dividers, creatures & enemy projectiles inward, check 3-heart collision
+    // 5. Advance walls, dividers, creatures, bosses & enemy projectiles inward, check heart collision
     this.spawnFrontier -= deltaR;
     this.advanceObstaclesAndCollide(dt, deltaR, chillFactor);
 
@@ -1042,6 +1552,67 @@ export class GameSimulation {
     if (this.phase === 'playing') {
       this.fillSpawnQueue();
     }
+  }
+
+  private hasActiveBoss(): boolean {
+    for (let i = 0; i < this.creatures.length; i++) {
+      if (this.creatures[i]!.isBoss) return true;
+    }
+    return false;
+  }
+
+  private spawnBossForWave(waveNumber: number): void {
+    const { bossEntity, bossMeta } = createSiegeBoss(
+      waveNumber,
+      this.config.spawnRadius,
+      this.metaModifiers.ascensionLevel,
+    );
+    const id = this.nextEntityId++;
+    this.creatures.push({
+      ...bossEntity,
+      id,
+      passed: false,
+    });
+    this.activeBossMeta = { id, ...bossMeta };
+    this.bossOrbitSwitchTimer = 4.5 + this.rng.next() * 2.5;
+    this.screenShake = Math.max(this.screenShake, 0.55);
+    this.spawnFloatingText(
+      bossEntity.angle,
+      this.config.playerOrbitRadius + 90,
+      `${bossMeta.name.toUpperCase()}!`,
+      '#ff6b4a',
+      1.35,
+      1.4,
+    );
+    this.emit({
+      type: 'boss_spawned',
+      boss: {
+        id,
+        kind: bossMeta.kind,
+        name: bossMeta.name,
+        title: bossMeta.title,
+        hp: bossEntity.hp,
+        maxHp: bossEntity.maxHp,
+        phase: 1,
+      },
+      waveNumber,
+    });
+  }
+
+  private collectRemainingGoldPickups(): void {
+    if (this.pickups.length === 0) return;
+    let writeP = 0;
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i]!;
+      if (p.kind === 'gold') {
+        const gain = Math.max(1, Math.round(p.value * this.getEffectiveGoldMultiplier()));
+        this.goldEarned += gain;
+        this.emit({ type: 'pickup_collected', kind: 'gold', value: gain });
+      } else {
+        this.pickups[writeP++] = p;
+      }
+    }
+    this.pickups.length = writeP;
   }
 
   private updateProgression(): void {
@@ -1084,7 +1655,7 @@ export class GameSimulation {
 
     const biome = this.getCurrentBiome();
 
-    // B) Infinite Escalating Waves in Monster Siege (30s per wave, 5-wave monster evolution intervals)
+    // B) Infinite Escalating Waves in Monster Siege (30s per wave, 5-wave monster evolution & Boss intervals)
     if (biome.mode === 'creatures') {
       const targetWave = Math.floor(this.landscapeElapsedSec / SIEGE_WAVE_DURATION_SEC) + 1;
       if (targetWave > this.siegeWaveNumber) {
@@ -1095,9 +1666,28 @@ export class GameSimulation {
         this.previousStage = fromStage;
         this.stageBlend = 0;
 
+        // Auto-collect any remaining Gold coins on wave transition + grant wave clear Gold bonus
+        this.collectRemainingGoldPickups();
+        const waveGold = Math.max(1, Math.round(10 * this.getSiegeTier() * this.getEffectiveGoldMultiplier()));
+        this.goldEarned += waveGold;
+
         // Clear any leftover enemy projectiles right on wave completion so the upgrade pause is clean
         this.enemyProjectiles.length = 0;
         this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 1);
+
+        // Sun Paladin signature passive: refreshes Arcane Aegis on odd waves
+        if (this.player.skin === 'sun_paladin' && this.siegeWaveNumber % 2 === 1) {
+          if (!this.hasAegisShield) {
+            this.hasAegisShield = true;
+            this.spawnFloatingText(
+              this.player.angle,
+              this.config.playerOrbitRadius + 20,
+              'AEGIS!',
+              '#ffd85c',
+              1.15,
+            );
+          }
+        }
 
         this.emit({
           type: 'stage_changed',
@@ -1109,6 +1699,11 @@ export class GameSimulation {
           waveNumber: this.siegeWaveNumber,
           siegeTier: this.getSiegeTier(),
         });
+
+        // 5-Wave Named Siege Bosses (Wave 5, 10, 15, 20, ...)
+        if (this.siegeWaveNumber % 5 === 0 && !this.hasActiveBoss()) {
+          this.spawnBossForWave(this.siegeWaveNumber);
+        }
 
         this.offerBoons();
       }
@@ -1153,20 +1748,21 @@ export class GameSimulation {
   private syncBiomeDynamics(): void {
     const biome = this.getCurrentBiome();
     const stage = this.getCurrentStage();
+    const ascSpeedMul = 1 + this.metaModifiers.ascensionLevel * 0.03;
 
     if (biome.mode === 'creatures') {
       // Smooth infinite per-wave progression (every wave marches faster and rotates brisker)
       const waveIdx = Math.max(0, this.siegeWaveNumber - 1);
       const waveRamp = 1 + waveIdx * 0.065;
       const intraWaveRamp = 1 + Math.min(0.05, (this.landscapeElapsedSec % SIEGE_WAVE_DURATION_SEC) * 0.0016);
-      this.wallSpeed = Math.min(315, biome.baseWallSpeed * waveRamp * intraWaveRamp);
+      this.wallSpeed = Math.min(350, biome.baseWallSpeed * waveRamp * intraWaveRamp * ascSpeedMul);
       this.rotationSpeed = Math.min(0.68, biome.baseRotationSpeed * (0.88 + waveIdx * 0.045));
       return;
     }
 
     const timeRamp = 1 + Math.min(this.config.maxSpeedMultiplier - 1, this.elapsedSec * 0.0075);
-    const desiredWallSpeed = biome.baseWallSpeed * stage.speedMultiplier * timeRamp;
-    this.wallSpeed = Math.min(biome.maxWallSpeed, desiredWallSpeed);
+    const desiredWallSpeed = biome.baseWallSpeed * stage.speedMultiplier * timeRamp * ascSpeedMul;
+    this.wallSpeed = Math.min(biome.maxWallSpeed * ascSpeedMul, desiredWallSpeed);
 
     const rotRamp = 1 + Math.min(0.45, this.elapsedSec * 0.0055);
     this.rotationSpeed = biome.baseRotationSpeed * stage.rotationMultiplier * rotRamp;
@@ -1264,10 +1860,14 @@ export class GameSimulation {
           ? 1.56
           : kind === 'bone_arrow'
             ? 1.52
-            : 1.44;
+            : kind === 'arcane_orb'
+              ? 1.48
+              : 1.44;
     const speed = Math.min(440, this.wallSpeed * (speedMul + Math.min(0.18, (siegeTier - 1) * 0.05)));
-    const radialHalfSize = kind === 'dragon_fire' ? 10 : kind === 'shadow_lance' ? 9 : 7;
-    const angularHalfWidth = kind === 'dragon_fire' ? 0.095 : kind === 'shadow_lance' ? 0.075 : 0.062;
+    const radialHalfSize =
+      kind === 'dragon_fire' ? 10 : kind === 'shadow_lance' ? 9 : kind === 'arcane_orb' ? 8.5 : 7;
+    const angularHalfWidth =
+      kind === 'dragon_fire' ? 0.095 : kind === 'arcane_orb' ? 0.078 : kind === 'shadow_lance' ? 0.075 : 0.062;
 
     this.enemyProjectiles.push({
       id: this.nextEntityId++,
@@ -1279,6 +1879,150 @@ export class GameSimulation {
       angularHalfWidth,
       ageSec: 0,
     });
+  }
+
+  private advanceOrbitingOrbs(dt: number): void {
+    if (this.orbitingOrbCount <= 0) {
+      if (this.orbitingOrbs.length > 0) this.orbitingOrbs.length = 0;
+      return;
+    }
+
+    const orbSpeed = this.hasEvoBladeRing ? 6.2 : 3.2;
+    this.orbitingOrbPhase = normalizeAngle(this.orbitingOrbPhase + orbSpeed * dt);
+    this.syncOrbitingOrbs();
+
+    const orbitR = this.config.playerOrbitRadius + 24;
+    const baseOrbDmg = this.hasEvoBladeRing ? 2 : 1;
+    const element = this.getElement();
+    const applyWitchPoison = this.player.skin === 'elder_witch';
+
+    // 1. Orbs slice creatures they touch (with 0.25s hit-flash cooldown so Bosses aren't instakilled in 1 frame)
+    if (this.creatures.length > 0) {
+      let writeC = 0;
+      for (let i = 0; i < this.creatures.length; i++) {
+        const c = this.creatures[i]!;
+        let touchedByOrb = false;
+        if ((c.hitFlashSec ?? 0) <= 0 && Math.abs(c.distance - orbitR) <= c.radialHalfSize + 13) {
+          for (let o = 0; o < this.orbitingOrbs.length; o++) {
+            const orb = this.orbitingOrbs[o]!;
+            if (angularDistance(orb.angle, c.angle) <= c.angularHalfWidth + 0.14) {
+              touchedByOrb = true;
+              break;
+            }
+          }
+        }
+        if (touchedByOrb) {
+          const { damage, isCrit } = this.rollSpellDamage(baseOrbDmg);
+          c.hp -= damage;
+          c.hitFlashSec = 0.25;
+          if (isCrit) {
+            this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.2);
+          }
+          this.explosions.push({
+            id: this.nextEntityId++,
+            sector: 0,
+            sectorCount: 8,
+            innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+            outerDistance: c.distance + c.radialHalfSize,
+            centerAngle: c.angle,
+            element,
+            ageSec: 0,
+            durationSec: WALL_EXPLOSION_DURATION_SEC * 0.7,
+          });
+          if (c.hp <= 0) {
+            this.wallsCleared++;
+            this.recordKill(c);
+            continue;
+          }
+          if (applyWitchPoison) {
+            c.poisonSec = POISON_DURATION_SEC;
+          }
+        }
+        this.creatures[writeC++] = c;
+      }
+      this.creatures.length = writeC;
+    }
+
+    // 2. Orbital Blade Ring evolution shreds enemy projectiles on contact!
+    if (this.hasEvoBladeRing && this.enemyProjectiles.length > 0) {
+      let writeP = 0;
+      for (let i = 0; i < this.enemyProjectiles.length; i++) {
+        const p = this.enemyProjectiles[i]!;
+        let shredded = false;
+        if (Math.abs(p.distance - orbitR) <= p.radialHalfSize + 15) {
+          for (let o = 0; o < this.orbitingOrbs.length; o++) {
+            const orb = this.orbitingOrbs[o]!;
+            if (angularDistance(orb.angle, p.angle) <= p.angularHalfWidth + 0.18) {
+              shredded = true;
+              break;
+            }
+          }
+        }
+        if (!shredded) {
+          this.enemyProjectiles[writeP++] = p;
+        }
+      }
+      this.enemyProjectiles.length = writeP;
+    }
+  }
+
+  private advancePickups(dt: number): void {
+    if (this.pickups.length === 0) return;
+
+    const orbitR = this.config.playerOrbitRadius;
+    const playerAngle = this.player.angle;
+    let writeP = 0;
+
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i]!;
+      p.ageSec += dt;
+      if (p.ageSec >= p.maxAgeSec) {
+        continue;
+      }
+
+      // Drift inward smoothly toward player orbit
+      if (p.distance > orbitR) {
+        p.distance = Math.max(orbitR, p.distance - 68 * dt);
+      }
+
+      // Magnetic snap to player when near orbit
+      if (p.distance <= orbitR + 58) {
+        const deltaA = shortestAngleDelta(p.angle, playerAngle);
+        const maxStep = 6.0 * dt;
+        const clampedStep = Math.max(-maxStep, Math.min(maxStep, deltaA));
+        p.angle = normalizeAngle(p.angle + clampedStep);
+        if (p.distance > orbitR) {
+          p.distance = Math.max(orbitR, p.distance - 95 * dt);
+        }
+      }
+
+      if (Math.abs(p.distance - orbitR) <= 22 && angularDistance(p.angle, playerAngle) <= 0.34) {
+        if (p.kind === 'gold') {
+          const gain = Math.max(1, Math.round(p.value * this.getEffectiveGoldMultiplier()));
+          this.goldEarned += gain;
+          this.spawnFloatingText(p.angle, orbitR + 14, `+${gain}g`, '#ffd85c', 0.95, 0.75);
+          this.emit({ type: 'pickup_collected', kind: 'gold', value: gain });
+        } else if (p.kind === 'mana_gem') {
+          this.frostNovaCd = Math.max(0, this.frostNovaCd - 1.5);
+          this.dashCd = Math.max(0, this.dashCd - 1.5);
+          this.lightningCd = Math.max(0, this.lightningCd - 1.5);
+          if (this.fireballCharges < this.maxFireballCharges) {
+            this.fireballCharges++;
+          }
+          this.spawnFloatingText(p.angle, orbitR + 16, 'MANA!', '#63f0ff', 1.1, 0.85);
+          this.emit({ type: 'pickup_collected', kind: 'mana_gem', value: p.value });
+        } else if (p.kind === 'heart_drop') {
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
+          this.spawnFloatingText(p.angle, orbitR + 16, '+1 ♥', '#ff5c77', 1.15, 0.9);
+          this.emit({ type: 'pickup_collected', kind: 'heart_drop', value: 1 });
+        }
+        continue;
+      }
+
+      this.pickups[writeP++] = p;
+    }
+
+    this.pickups.length = writeP;
   }
 
   private advanceObstaclesAndCollide(dt: number, deltaR: number, chillFactor: number): void {
@@ -1334,13 +2078,96 @@ export class GameSimulation {
     }
     this.dividers.length = divWrite;
 
-    // Advance and compact 360° charging creatures in-place (zero allocation!)
+    // Advance and compact 360° charging creatures & orbiting Siege Bosses in-place (zero allocation!)
     const element = this.getElement();
     let creatureWrite = 0;
     for (let i = 0; i < this.creatures.length; i++) {
       const c = this.creatures[i]!;
-      c.distance -= deltaR * c.speedMul;
       c.animTime += dt;
+
+      if (c.hitFlashSec !== undefined && c.hitFlashSec > 0) {
+        c.hitFlashSec = Math.max(0, c.hitFlashSec - dt);
+      }
+
+      // Elder Witch hex poison burn tick (1 dmg every 1.2s)
+      if (c.poisonSec !== undefined && c.poisonSec > 0) {
+        const prevPoison = c.poisonSec;
+        const nextPoison = Math.max(0, prevPoison - dt);
+        c.poisonSec = nextPoison;
+        if (Math.ceil(prevPoison / POISON_TICK_INTERVAL_SEC) > Math.ceil(nextPoison / POISON_TICK_INTERVAL_SEC)) {
+          c.hp -= 1;
+          c.hitFlashSec = 0.12;
+          this.spawnFloatingText(c.angle, c.distance, '-1 HEX', '#5ce66d', 0.85, 0.55);
+          if (c.hp <= 0) {
+            this.explosions.push({
+              id: this.nextEntityId++,
+              sector: 0,
+              sectorCount: 8,
+              innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+              outerDistance: c.distance + c.radialHalfSize,
+              centerAngle: c.angle,
+              element: 'green',
+              ageSec: 0,
+              durationSec: WALL_EXPLOSION_DURATION_SEC,
+            });
+            this.wallsCleared++;
+            this.recordKill(c);
+            continue;
+          }
+        }
+      }
+
+      if (c.isBoss) {
+        // Boss AI: descend smoothly to hold radius (215u), then orbit smoothly & fire tight fan volleys
+        const holdDist = c.bossTargetDist ?? 215;
+        if (c.distance > holdDist) {
+          c.distance = Math.max(holdDist, c.distance - deltaR * c.speedMul);
+        } else {
+          this.bossOrbitSwitchTimer -= dt;
+          if (this.bossOrbitSwitchTimer <= 0) {
+            c.bossOrbitDir = ((c.bossOrbitDir ?? 1) * -1) as -1 | 1;
+            this.bossOrbitSwitchTimer = 3.8 + this.rng.next() * 3.0;
+          }
+          const isPhase2 = c.hp <= c.maxHp * 0.5;
+          const orbitRate = 0.48 * (isPhase2 ? 1.2 : 1.0) * (chillFactor < 1 ? 0.55 : 1);
+          c.angle = normalizeAngle(c.angle + orbitRate * (c.bossOrbitDir ?? 1) * dt);
+        }
+
+        if (c.rangedKind !== null) {
+          const isPhase2 = c.hp <= c.maxHp * 0.5;
+          if (c.telegraphSec > 0) {
+            c.telegraphSec -= dt * (chillFactor < 1 ? 0.65 : 1);
+            if (c.telegraphSec <= 0) {
+              c.telegraphSec = 0;
+              // 3-shot tight fan volley (4-shot in Phase 2) aimed around Boss's current angle
+              const fanOffsets = isPhase2 ? [-0.30, -0.10, 0.10, 0.30] : [-0.22, 0, 0.22];
+              const bossProjCap = maxEnemyProj + 4;
+              for (let f = 0; f < fanOffsets.length; f++) {
+                if (this.enemyProjectiles.length < bossProjCap) {
+                  this.spawnEnemyProjectile(c.rangedKind, c.angle + fanOffsets[f]!, c.distance);
+                }
+              }
+              this.emit({ type: 'enemy_shot', kind: c.rangedKind });
+              c.shootCooldown = Math.max(
+                1.25,
+                (isPhase2 ? 1.65 : 2.2) - this.metaModifiers.ascensionLevel * 0.05,
+              );
+            }
+          } else if (c.distance <= this.config.spawnRadius * 0.92) {
+            c.shootCooldown -= dt * (chillFactor < 1 ? 0.6 : 1);
+            if (c.shootCooldown <= 0 && this.enemyProjectiles.length < maxEnemyProj + 2) {
+              c.shootCooldown = 0;
+              c.telegraphSec = ENEMY_TELEGRAPH_DURATION_SEC + 0.12;
+            }
+          }
+        }
+
+        this.creatures[creatureWrite++] = c;
+        continue;
+      }
+
+      // Standard charging monster kinematics
+      c.distance -= deltaR * c.speedMul;
 
       const weaveVel =
         c.weaveAmp > 0 && c.weaveFreq > 0
@@ -1350,7 +2177,7 @@ export class GameSimulation {
         c.angle = normalizeAngle(c.angle + (c.angularDrift + weaveVel) * dt);
       }
 
-      // Ranged attack wind-up & release for Skeleton Archers, Dark Knights, Dragons & Tier II+ Skirmishers
+      // Ranged attack wind-up & release for Skeleton Archers, Plague Doctors, Cultists, Dark Knights, Dragons & Tier II+ Skirmishers
       if (c.rangedKind !== null && (c.telegraphSec > 0 || c.shootCooldown >= 0)) {
         if (c.telegraphSec > 0) {
           c.telegraphSec -= dt * (chillFactor < 1 ? 0.65 : 1);
@@ -1419,7 +2246,7 @@ export class GameSimulation {
     }
     this.creatures.length = creatureWrite;
 
-    // Advance and compact inward enemy projectiles (arrows, shadow lances, dragon fire, venom bolts)
+    // Advance and compact inward enemy projectiles (arrows, shadow lances, dragon fire, venom bolts, arcane orbs)
     if (this.enemyProjectiles.length > 0) {
       let projWrite = 0;
       for (let i = 0; i < this.enemyProjectiles.length; i++) {
@@ -1470,6 +2297,62 @@ export class GameSimulation {
     }
   }
 
+  private triggerPyroBerserkerCounterBlast(): void {
+    const blastRadius = 155;
+    let writeC = 0;
+    for (let i = 0; i < this.creatures.length; i++) {
+      const c = this.creatures[i]!;
+      if (c.distance < blastRadius) {
+        const { damage, isCrit } = this.rollSpellDamage(2);
+        c.hp -= damage;
+        c.hitFlashSec = 0.16;
+        if (isCrit) {
+          this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.25);
+        }
+        this.explosions.push({
+          id: this.nextEntityId++,
+          sector: 0,
+          sectorCount: 8,
+          innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+          outerDistance: c.distance + c.radialHalfSize,
+          centerAngle: c.angle,
+          element: 'red',
+          ageSec: 0,
+          durationSec: WALL_EXPLOSION_DURATION_SEC,
+        });
+        if (c.hp <= 0) {
+          this.wallsCleared++;
+          this.recordKill(c);
+        } else {
+          if (!c.isBoss) c.distance += 24;
+          c.telegraphSec = 0;
+          this.creatures[writeC++] = c;
+        }
+      } else {
+        this.creatures[writeC++] = c;
+      }
+    }
+    this.creatures.length = writeC;
+
+    this.fireballCharges = Math.min(this.maxFireballCharges, this.fireballCharges + 2);
+    this.frostWaves.push({
+      id: this.nextEntityId++,
+      radius: this.config.playerOrbitRadius,
+      maxRadius: blastRadius + 30,
+      ageSec: 0,
+      durationSec: 0.42,
+      element: 'red',
+    });
+    this.spawnFloatingText(
+      this.player.angle,
+      this.config.playerOrbitRadius + 22,
+      'BLOODLUST +2!',
+      '#ff5c4d',
+      1.2,
+      1.0,
+    );
+  }
+
   private applyPlayerDamage(): void {
     // Arcane Aegis absorbs 1 hit completely without losing a heart
     if (this.hasAegisShield) {
@@ -1483,6 +2366,12 @@ export class GameSimulation {
 
     // 1 hit = 1 heart gone
     this.player.hp = Math.max(0, this.player.hp - 1);
+
+    // Pyro Berserker signature passive: fiery counter-blast (dist < 155, 2 dmg) & +2 instant Fireballs
+    if (this.player.skin === 'pyro_berserker') {
+      this.triggerPyroBerserkerCounterBlast();
+    }
+
     if (this.player.hp > 0) {
       this.player.invulnSec = HIT_INVULN_SEC;
       this.screenShake = Math.max(this.screenShake, 0.72);
@@ -1493,6 +2382,76 @@ export class GameSimulation {
         maxHp: this.player.maxHp,
         elapsedSec: this.elapsedSec,
       });
+      return;
+    }
+
+    // Phoenix Pact Legendary Evolution: once per run, fatal damage revives with 2 Hearts + supernova
+    if (this.hasPhoenixPact) {
+      this.hasPhoenixPact = false;
+      this.phoenixReviveUsed = true;
+      const restored = Math.min(this.player.maxHp, 2);
+      this.player.hp = restored;
+      this.player.alive = true;
+      this.player.invulnSec = 2.0;
+
+      // Clear all enemy projectiles & blast nearby foes
+      this.enemyProjectiles.length = 0;
+      const clearRadius = 240;
+      let writeC = 0;
+      for (let i = 0; i < this.creatures.length; i++) {
+        const c = this.creatures[i]!;
+        if (c.distance < clearRadius) {
+          this.explosions.push({
+            id: this.nextEntityId++,
+            sector: 0,
+            sectorCount: 8,
+            innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+            outerDistance: c.distance + c.radialHalfSize,
+            centerAngle: c.angle,
+            element: 'gold',
+            ageSec: 0,
+            durationSec: WALL_EXPLOSION_DURATION_SEC,
+          });
+          if (c.isBoss) {
+            c.hp -= 6;
+            c.hitFlashSec = 0.25;
+            c.telegraphSec = 0;
+            if (c.hp <= 0) {
+              this.wallsCleared++;
+              this.recordKill(c);
+            } else {
+              this.creatures[writeC++] = c;
+            }
+          } else {
+            this.wallsCleared++;
+            this.recordKill(c);
+          }
+        } else {
+          this.creatures[writeC++] = c;
+        }
+      }
+      this.creatures.length = writeC;
+
+      this.frostWaves.push({
+        id: this.nextEntityId++,
+        radius: this.config.playerOrbitRadius,
+        maxRadius: this.config.spawnRadius * 0.94,
+        ageSec: 0,
+        durationSec: 0.65,
+        element: 'gold',
+        evolved: true,
+      });
+      this.screenShake = 1;
+      this.hitFlash = 0.9;
+      this.spawnFloatingText(
+        this.player.angle,
+        this.config.playerOrbitRadius + 24,
+        'PHOENIX REVIVE!',
+        '#ff7b3b',
+        1.45,
+        1.4,
+      );
+      this.emit({ type: 'phoenix_revive', hpRestored: restored });
       return;
     }
 
@@ -1523,6 +2482,7 @@ export class GameSimulation {
           this.wallSpeed,
           startDist,
           this.siegeWaveNumber,
+          this.metaModifiers.ascensionLevel,
         );
         for (let i = 0; i < wave.creatures.length; i++) {
           const c = wave.creatures[i]!;
@@ -1572,12 +2532,37 @@ export class GameSimulation {
     const maxHorizon = this.config.spawnRadius * 1.06;
     const splashRadial = 36 * this.fireballSplashScale;
     const splashAngle = 0.32 * this.fireballSplashScale;
+    const applyWitchPoison = this.player.skin === 'elder_witch';
+    const homingTurnRate = this.fireballHomingRank > 0 ? (1.6 + this.fireballHomingRank * 0.95) * dt : 0;
     let fbWrite = 0;
 
     for (let i = 0; i < this.fireballs.length; i++) {
       const fb = this.fireballs[i]!;
       fb.distance += fb.speed * dt;
       fb.ageSec += dt;
+
+      // Seeker Flame homing: gently curve toward nearest enemy or Boss ahead
+      if (homingTurnRate > 0 && this.creatures.length > 0) {
+        let bestTargetAngle = fb.angle;
+        let bestScore = Number.POSITIVE_INFINITY;
+        for (let cIdx = 0; cIdx < this.creatures.length; cIdx++) {
+          const c = this.creatures[cIdx]!;
+          if (c.distance < fb.distance - 24 || c.distance > this.config.spawnRadius * 1.02) continue;
+          const aDist = angularDistance(fb.angle, c.angle);
+          if (aDist > 1.35) continue;
+          const rDiff = Math.abs(c.distance - fb.distance);
+          const score = aDist * 180 + rDiff * 0.35;
+          if (score < bestScore) {
+            bestScore = score;
+            bestTargetAngle = c.angle;
+          }
+        }
+        if (bestScore < Number.POSITIVE_INFINITY) {
+          const delta = shortestAngleDelta(fb.angle, bestTargetAngle);
+          const clamped = Math.max(-homingTurnRate, Math.min(homingTurnRate, delta));
+          fb.angle = normalizeAngle(fb.angle + clamped);
+        }
+      }
 
       // 1. Check direct impact against active curved walls
       let hitWallIndex = -1;
@@ -1598,7 +2583,7 @@ export class GameSimulation {
         }
       }
 
-      // 2. Check impact against active 360° siege creatures
+      // 2. Check impact against active 360° siege creatures & bosses
       let hitCreatureIndex = -1;
       let closestCreatureDist = Number.POSITIVE_INFINITY;
 
@@ -1621,8 +2606,10 @@ export class GameSimulation {
         const primary = this.creatures[hitCreatureIndex]!;
         const blastAngle = primary.angle;
         const blastDist = primary.distance;
+        const directBase = fb.evolved ? 4 : 2;
+        const splashBase = fb.evolved ? 2 : 1;
+        let primaryCrit = false;
 
-        // Direct hit deals 2 dmg (slays Tier I & II Elites cleanly); splash deals 1 dmg
         let writeC = 0;
         for (let cIdx = 0; cIdx < this.creatures.length; cIdx++) {
           const c = this.creatures[cIdx]!;
@@ -1631,7 +2618,13 @@ export class GameSimulation {
             isDirect ||
             (Math.abs(c.distance - blastDist) <= splashRadial && angularDistance(c.angle, blastAngle) <= splashAngle);
           if (isSplashHit) {
-            c.hp -= isDirect ? 2 : 1;
+            const { damage, isCrit } = this.rollSpellDamage(isDirect ? directBase : splashBase);
+            if (isDirect) primaryCrit = isCrit;
+            c.hp -= damage;
+            c.hitFlashSec = 0.14;
+            if (isCrit) {
+              this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.25);
+            }
             this.explosions.push({
               id: this.nextEntityId++,
               sector: 0,
@@ -1645,11 +2638,16 @@ export class GameSimulation {
             });
             if (c.hp <= 0) {
               this.wallsCleared++;
-              this.recordKill();
+              this.recordKill(c);
             } else {
               // Surviving Armored Elite staggers back and cancels any ranged shot wind-up
-              c.distance += 14;
+              if (!c.isBoss) {
+                c.distance += 14;
+              }
               c.telegraphSec = 0;
+              if (applyWitchPoison) {
+                c.poisonSec = POISON_DURATION_SEC;
+              }
               this.creatures[writeC++] = c;
             }
           } else {
@@ -1658,12 +2656,13 @@ export class GameSimulation {
         }
         this.creatures.length = writeC;
 
-        this.screenShake = Math.max(this.screenShake, 0.36);
+        this.screenShake = Math.max(this.screenShake, fb.evolved ? 0.5 : 0.36);
         this.emit({
           type: 'creature_slain',
           kind: primary.kind,
           distance: blastDist,
           remainingCharges: this.fireballCharges,
+          isCrit: primaryCrit,
         });
         continue;
       }
@@ -1756,6 +2755,19 @@ export class GameSimulation {
       }
       this.dashGhosts.length = write;
     }
+
+    if (this.floatingTexts.length > 0) {
+      let write = 0;
+      for (let i = 0; i < this.floatingTexts.length; i++) {
+        const ft = this.floatingTexts[i]!;
+        ft.ageSec += dt;
+        ft.distance += 24 * dt;
+        if (ft.ageSec < ft.durationSec) {
+          this.floatingTexts[write++] = ft;
+        }
+      }
+      this.floatingTexts.length = write;
+    }
   }
 
   public getPlayerSector(): number {
@@ -1808,6 +2820,9 @@ export class GameSimulation {
     this.frostWaves.length = 0;
     this.lightningBolts.length = 0;
     this.dashGhosts.length = 0;
+    this.pickups.length = 0;
+    this.floatingTexts.length = 0;
+    this.activeBossMeta = null;
     this.player.invulnSec = 0;
     this.spawnFrontier = Number.POSITIVE_INFINITY;
   }
@@ -1845,6 +2860,28 @@ export class GameSimulation {
     ab.frostSlowSec = this.frostSlowSec;
     ab.killStreakForCharge = this.killStreakForCharge;
     ab.hasAegisShield = this.hasAegisShield;
+    ab.hasPhoenixPact = this.hasPhoenixPact;
+
+    let activeBoss: BossState | null = null;
+    if (this.activeBossMeta) {
+      for (let i = 0; i < this.creatures.length; i++) {
+        const c = this.creatures[i]!;
+        if (c.isBoss) {
+          this.bossView.id = c.id;
+          this.bossView.kind = this.activeBossMeta.kind;
+          this.bossView.name = this.activeBossMeta.name;
+          this.bossView.title = this.activeBossMeta.title;
+          this.bossView.hp = c.hp;
+          this.bossView.maxHp = c.maxHp;
+          this.bossView.phase = c.hp <= c.maxHp * 0.5 ? 2 : 1;
+          activeBoss = this.bossView;
+          break;
+        }
+      }
+      if (!activeBoss) {
+        this.activeBossMeta = null;
+      }
+    }
 
     const snap = this.reusableSnapshot;
     snap.phase = this.phase;
@@ -1853,6 +2890,14 @@ export class GameSimulation {
     snap.bestTimeSec = this.bestTimeSec;
     snap.wallsCleared = this.wallsCleared;
     snap.kills = this.kills;
+    snap.goldEarned = this.goldEarned;
+    snap.comboCount = this.comboCount;
+    snap.maxCombo = this.maxCombo;
+    snap.comboTimerSec = this.comboTimerSec;
+    snap.rerollsLeft = this.rerollsLeft;
+    snap.ascensionLevel = this.metaModifiers.ascensionLevel;
+    snap.bossesSlain = this.bossesSlain;
+    snap.critChance = this.critChance;
     snap.fireballCharges = this.fireballCharges;
     snap.maxFireballCharges = this.maxFireballCharges;
     snap.mazeTier = this.mazeTier;
@@ -1872,6 +2917,7 @@ export class GameSimulation {
     snap.beatPulse = this.beatPulse;
     snap.screenShake = this.screenShake;
     snap.hitFlash = this.hitFlash;
+    snap.boss = activeBoss;
     snap.endlessMode = this.endlessMode;
     snap.seed = this.seed;
     return snap;
@@ -1885,6 +2931,7 @@ export class GameSimulation {
     return {
       ...view,
       abilities: { ...this.abilitiesView },
+      boss: view.boss ? { ...view.boss } : null,
       player: {
         ...this.player,
         trail: [...this.player.trail],
@@ -1898,8 +2945,13 @@ export class GameSimulation {
       frostWaves: [...this.frostWaves],
       lightningBolts: [...this.lightningBolts],
       dashGhosts: [...this.dashGhosts],
+      pickups: [...this.pickups],
+      floatingTexts: [...this.floatingTexts],
+      orbitingOrbs: this.orbitingOrbs.map((o) => ({ ...o })),
       pendingBoons: [...this.pendingBoons],
       activeBoons: [...this.activeBoons],
+      evolutionsUnlocked: [...this.evolutionsUnlocked],
+      speciesSlainThisRun: { ...this.speciesSlainThisRun },
     };
   }
 }

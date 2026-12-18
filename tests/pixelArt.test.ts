@@ -67,9 +67,9 @@ describe('64-bit medieval pixel-art landscape, character, & creature atlas integ
     }
   });
 
-  it('verifies both Spellcaster skins (Master Wizard & Elder Witch) refine cleanly to 64x64 64-bit pixel art', () => {
+  it('verifies all 6 medieval Hero Classes (30 animated frames) refine cleanly to 64x64 64-bit pixel art', () => {
     const defs = getAllCharacterSpriteDefinitions();
-    expect(Object.keys(defs).length).toBe(10);
+    expect(Object.keys(defs).length).toBe(30);
 
     for (const [name, def] of Object.entries(defs)) {
       assertValidSpriteGrid(name, def, 32);
@@ -79,17 +79,29 @@ describe('64-bit medieval pixel-art landscape, character, & creature atlas integ
     }
   });
 
-  it('verifies all 6 medieval siege creature archetypes (24 animated frames) refine cleanly to 64x64 & 80x80 64-bit art', () => {
+  it('verifies all 16 medieval siege monster & boss archetypes (64 animated frames) refine cleanly to 64x64 & 80x80 64-bit art', () => {
     const defs = getAllCreatureSpriteDefinitions();
-    expect(Object.keys(defs).length).toBe(24);
+    expect(Object.keys(defs).length).toBe(64);
+
+    let largeFrameCount = 0;
+    let regularFrameCount = 0;
 
     for (const [name, def] of Object.entries(defs)) {
-      const expected = name.includes('dragon') ? 20 : 16;
+      const isLarge = name.includes('dragon') || name.includes('boss_');
+      const expected = isLarge ? 20 : 16;
+      if (isLarge) {
+        largeFrameCount++;
+      } else {
+        regularFrameCount++;
+      }
       assertValidSpriteGrid(name, def, expected);
       const refined = refineGridTo64Bit(def);
       expect(refined.width).toBe(expected * 4);
       expect(refined.height).toBe(expected * 4);
     }
+
+    expect(largeFrameCount).toBe(20); // dragon + 4 boss_* species x 4 frames
+    expect(regularFrameCount).toBe(44); // 11 regular monsters x 4 frames
   });
 
   it('refines 16x16 landscape props into crisp 64x64 64-bit pixel art and 20x20 landmarks into 80x80', () => {

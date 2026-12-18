@@ -68,9 +68,45 @@ export class AudioSynth {
           this.tone('sawtooth', 320, 150, 0.05, 0.14);
         } else if (event.kind === 'shadow_lance') {
           this.tone('triangle', 680, 240, 0.05, 0.12);
+        } else if (event.kind === 'arcane_orb') {
+          this.tone('sine', 560, 310, 0.055, 0.13);
         } else {
           this.tone('triangle', 840, 420, 0.04, 0.08);
         }
+        break;
+      case 'boss_spawned':
+        [110, 146.83, 130.81, 98.0].forEach((n, i) => {
+          this.tone('sawtooth', n, n * 0.94, 0.11, 0.26, i * 0.11);
+          this.tone('triangle', n * 2, n * 1.96, 0.06, 0.22, i * 0.11);
+        });
+        break;
+      case 'boss_slain':
+        this.playWallExplosion();
+        [261.63, 329.63, 392.0, 523.25, 659.25, 783.99].forEach((n, i) =>
+          this.tone('triangle', n, n, 0.085, 0.24, 0.04 + i * 0.055),
+        );
+        break;
+      case 'pickup_collected':
+        if (event.kind === 'gold') {
+          this.tone('triangle', 987.77, 1318.51, 0.055, 0.08);
+          this.tone('sine', 1318.51, 1567.98, 0.045, 0.09, 0.045);
+        } else if (event.kind === 'mana_gem') {
+          [659.25, 880, 1174.66].forEach((n, i) => this.tone('sine', n, n * 1.04, 0.06, 0.13, i * 0.035));
+        } else {
+          [440, 587.33, 880].forEach((n, i) => this.tone('triangle', n, n, 0.075, 0.15, i * 0.045));
+        }
+        break;
+      case 'evolution_unlocked':
+        [392, 493.88, 587.33, 783.99, 987.77, 1174.66].forEach((n, i) => {
+          this.tone('triangle', n, n, 0.08, 0.22, i * 0.05);
+          this.tone('sine', n * 2, n * 2, 0.035, 0.18, i * 0.05 + 0.02);
+        });
+        break;
+      case 'phoenix_revive':
+        this.tone('sawtooth', 180, 520, 0.12, 0.32);
+        [293.66, 440, 587.33, 880, 1174.66].forEach((n, i) =>
+          this.tone('triangle', n, n * 1.03, 0.085, 0.28, 0.06 + i * 0.06),
+        );
         break;
       case 'wall_destroyed':
       case 'creature_slain':

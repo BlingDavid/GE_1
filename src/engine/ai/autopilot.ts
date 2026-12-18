@@ -10,7 +10,7 @@ import { TWO_PI, angularDistance, getSectorArc, normalizeAngle, shortestAngleDel
 const AUTOPILOT_DEADZONE_RAD = 0.035;
 const MAX_LOOKAHEAD_RINGS = 4;
 const EPSILON = 1e-4;
-const CREATURE_CANDIDATE_COUNT = 36;
+const CREATURE_CANDIDATE_COUNT = 48;
 
 interface PredictedCreature {
   angleAtArrive: number;
@@ -59,6 +59,8 @@ function computeCreatureAutopilotInput(
   const threats: PredictedCreature[] = [];
   for (let i = 0; i < creatures.length; i++) {
     const c = creatures[i]!;
+    // Orbiting Siege Bosses hold at mid-range (~215u) and fire projectiles instead of colliding into orbit
+    if (c.isBoss && c.distance > 180) continue;
     const cInner = c.distance - c.radialHalfSize;
     const cOuter = c.distance + c.radialHalfSize;
     if (cOuter < playerMinR - 2 || cInner > config.spawnRadius * 1.05) continue;
@@ -86,7 +88,7 @@ function computeCreatureAutopilotInput(
 
     const speed = Math.max(1, p.speed * chillFactor);
     const tArrive = Math.max(0, (pInner - playerMaxR) / speed);
-    if (tArrive > 1.35) continue;
+    if (tArrive > 1.45) continue;
 
     const tClear = Math.max(0, (pOuter - playerMinR) / speed);
     threats.push({
@@ -94,7 +96,7 @@ function computeCreatureAutopilotInput(
       angleAtArrive: p.angle,
       tArrive,
       tClear,
-      halfPad: p.angularHalfWidth + config.playerAngularHalfSize + 0.08,
+      halfPad: p.angularHalfWidth + config.playerAngularHalfSize + 0.085,
     });
   }
 
@@ -343,7 +345,7 @@ export function computeAutopilotInput(
     return { left: false, right: false };
   }
 
-  if (snapshot.creatures.length > 0 && snapshot.walls.length === 0) {
+  if ((snapshot.creatures.length > 0 || snapshot.enemyProjectiles.length > 0) && snapshot.walls.length === 0) {
     return computeCreatureAutopilotInput(snapshot, config);
   }
 

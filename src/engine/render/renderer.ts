@@ -1,4 +1,6 @@
 import type {
+  AdventurerSkin,
+  ArenaPickup,
   BiomePalette,
   CreatureEntity,
   DashAfterimage,
@@ -6,8 +8,10 @@ import type {
   EngineConfig,
   FireballElement,
   FireballProjectile,
+  FloatingText,
   FrostNovaWave,
   LightningBolt,
+  OrbitingOrb,
   PixelSpriteDefinition,
   RadialDivider,
   SimulationSnapshot,
@@ -38,10 +42,28 @@ interface FireVisualTheme {
   coreWarm: string;
   emberA: string;
   emberB: string;
+  novaOuter: string;
+  novaCore: string;
+  dashAura: string;
+  boltOuter: string;
+  boltMid: string;
 }
 
 const GROUND_PROP_COUNT = 28;
 const VIRTUAL_PIXEL_HEIGHT = 640;
+const SECTOR_LINE_DASH: number[] = [6, 12];
+const ORBIT_TRACK_DASH: number[] = [4, 6];
+const BOSS_SIGIL_DASH: number[] = [7, 5];
+const EMPTY_DASH: number[] = [];
+
+const HERO_AIM_COLORS: Record<AdventurerSkin, string> = {
+  master_wizard: '#ffb85c',
+  elder_witch: '#7dff78',
+  sun_paladin: '#ffe066',
+  shadow_rogue: '#c884ff',
+  pyro_berserker: '#ff6438',
+  frost_necromancer: '#63f0ff',
+};
 
 const FIRE_THEMES: Record<FireballElement, FireVisualTheme> = {
   red: {
@@ -49,18 +71,54 @@ const FIRE_THEMES: Record<FireballElement, FireVisualTheme> = {
     flashHot: '#fff6cc', flashMid: '#ff8c2b',
     outer: '#c9231a', smoke: '#4a211d', mid: '#ff7b1f',
     coreHot: '#fffbe0', coreWarm: '#ffe354', emberA: '#ffe66d', emberB: '#ff6a24',
+    novaOuter: '#70e2ff', novaCore: '#f0fbff',
+    dashAura: '#ff8c3a',
+    boltOuter: '#ffe35c', boltMid: '#85e8ff',
   },
   green: {
     trail: ['#d9ff80', '#44e652', '#138a36'],
     flashHot: '#f2ffd9', flashMid: '#4ce65e',
     outer: '#138a36', smoke: '#183b22', mid: '#45e657',
     coreHot: '#f5ffe6', coreWarm: '#c9ff66', emberA: '#d9ff78', emberB: '#3ee058',
+    novaOuter: '#70ffd4', novaCore: '#edfff8',
+    dashAura: '#63ff91',
+    boltOuter: '#52ff7d', boltMid: '#c8ff96',
+  },
+  gold: {
+    trail: ['#fff7b8', '#ffd242', '#b87414'],
+    flashHot: '#fffef0', flashMid: '#ffdb59',
+    outer: '#b87414', smoke: '#473416', mid: '#ffca3a',
+    coreHot: '#ffffff', coreWarm: '#fff29c', emberA: '#fff3a1', emberB: '#ffae24',
+    novaOuter: '#ffd954', novaCore: '#fffbe6',
+    dashAura: '#ffe066',
+    boltOuter: '#ffd84d', boltMid: '#fff5a8',
+  },
+  violet: {
+    trail: ['#f2c2ff', '#b95eff', '#5e1a9e'],
+    flashHot: '#fcf0ff', flashMid: '#c978ff',
+    outer: '#631ba8', smoke: '#2b1440', mid: '#b85eff',
+    coreHot: '#fdf5ff', coreWarm: '#e8b3ff', emberA: '#eba8ff', emberB: '#9e47ff',
+    novaOuter: '#c47dff', novaCore: '#f8ebff',
+    dashAura: '#c478ff',
+    boltOuter: '#c46bff', boltMid: '#f0b8ff',
+  },
+  cyan: {
+    trail: ['#d4fdff', '#4cebff', '#12739e'],
+    flashHot: '#f0feff', flashMid: '#63f0ff',
+    outer: '#12739e', smoke: '#133142', mid: '#3de2ff',
+    coreHot: '#f5ffff', coreWarm: '#b8faff', emberA: '#a8f8ff', emberB: '#30d4ff',
+    novaOuter: '#4ceeff', novaCore: '#ebfdff',
+    dashAura: '#63f0ff',
+    boltOuter: '#4ceeff', boltMid: '#c2fcff',
   },
 };
 
 const FIREBALL_PALETTES: Record<FireballElement, Record<string, string>> = {
   red: { O: '#240908', r: '#b81d18', R: '#eb4921', o: '#ff8a24', y: '#ffe052', w: '#fffbe0' },
   green: { O: '#071f0e', r: '#137a2e', R: '#24b845', o: '#54eb5e', y: '#c7ff66', w: '#f3ffe0' },
+  gold: { O: '#261805', r: '#9e5d0c', R: '#d98f18', o: '#ffca3a', y: '#fff28f', w: '#fffef2' },
+  violet: { O: '#170726', r: '#591696', R: '#8b2ed9', o: '#c06bff', y: '#eab8ff', w: '#fcf2ff' },
+  cyan: { O: '#061a26', r: '#0d608a', R: '#1ba3cf', o: '#54e6ff', y: '#bdf9ff', w: '#f2ffff' },
 };
 
 const FIREBALL_GRIDS: readonly [readonly string[], readonly string[]] = [
@@ -158,7 +216,13 @@ export class CanvasRenderer {
       const def1: PixelSpriteDefinition = { palette, grid: FIREBALL_GRIDS[1] };
       return [compileRefined64BitSprite(def0), compileRefined64BitSprite(def1)];
     };
-    this.fireballFrames = { red: compileFire('red'), green: compileFire('green') };
+    this.fireballFrames = {
+      red: compileFire('red'),
+      green: compileFire('green'),
+      gold: compileFire('gold'),
+      violet: compileFire('violet'),
+      cyan: compileFire('cyan'),
+    };
 
     for (let i = 0; i < GROUND_PROP_COUNT; i++) {
       this.groundProps.push({
@@ -431,6 +495,9 @@ export class CanvasRenderer {
 
     for (let i = 0; i < wallCount; i++) this.drawCurvedLandscapeWall(ctx, this.sortedWallsScratch[i]!, pal, snapshot.stage);
 
+    // Arena drops (gold coins, mana gems, heart drops) behind monsters
+    this.drawPickups(ctx, snapshot.pickups, snapshot.worldAngle);
+
     // Zero-GC outer-to-inner insertion sort for 360° charging creatures
     const creatures = snapshot.creatures;
     const creatureCount = creatures.length;
@@ -461,6 +528,10 @@ export class CanvasRenderer {
       this.drawDashGhost(ctx, snapshot.dashGhosts[i]!, snapshot.player.skin, snapshot.worldAngle);
     }
     this.drawAdventurer(ctx, snapshot, pal);
+    this.drawOrbitingOrbs(ctx, snapshot.orbitingOrbs);
+
+    // Upright crisp floating combat numbers on top of all arena entities
+    this.drawFloatingTexts(ctx, snapshot.floatingTexts, snapshot.worldAngle);
 
     ctx.restore();
 
@@ -504,7 +575,7 @@ export class CanvasRenderer {
     ctx.strokeStyle = pal.groundAccent;
     ctx.globalAlpha = isCreatureArena ? 0.14 : 0.28;
     ctx.lineWidth = isCreatureArena ? 1.5 : 2;
-    ctx.setLineDash([6, 12]);
+    ctx.setLineDash(SECTOR_LINE_DASH);
     for (let s = 0; s < sectors; s++) {
       const c = Math.cos(s * span), sn = Math.sin(s * span);
       ctx.beginPath();
@@ -512,7 +583,7 @@ export class CanvasRenderer {
       ctx.lineTo(c * horizonR, sn * horizonR);
       ctx.stroke();
     }
-    ctx.setLineDash([]);
+    ctx.setLineDash(EMPTY_DASH);
 
     // Rushing concentric circular terrain contours
     ctx.lineWidth = 1.6;
@@ -620,7 +691,7 @@ export class CanvasRenderer {
     // Subtle cobblestone orbit track
     ctx.beginPath(); ctx.arc(0, 0, this.config.playerOrbitRadius, 0, TWO_PI);
     ctx.strokeStyle = pal.coreRim; ctx.globalAlpha = 0.28; ctx.lineWidth = 2;
-    ctx.setLineDash([4, 6]); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    ctx.setLineDash(ORBIT_TRACK_DASH); ctx.stroke(); ctx.setLineDash(EMPTY_DASH); ctx.globalAlpha = 1;
   }
 
   private drawAdventurer(ctx: CanvasRenderingContext2D, snapshot: SimulationSnapshot, pal: BiomePalette): void {
@@ -646,14 +717,14 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // Subtle radial Fireball aim chevron outside the wizard so outward aim is crystal-clear
+    // Subtle radial Fireball aim chevron outside the hero matching all 6 medieval classes
     const aimR = orbitR + 20;
-    const aimColor = player.skin === 'elder_witch' ? '#7dff78' : '#ffb85c';
+    const aimColor = HERO_AIM_COLORS[player.skin];
     ctx.save();
     ctx.translate(Math.cos(player.angle) * aimR, Math.sin(player.angle) * aimR);
     ctx.rotate(player.angle);
     ctx.fillStyle = aimColor;
-    ctx.globalAlpha = 0.78;
+    ctx.globalAlpha = 0.82;
     ctx.beginPath();
     ctx.moveTo(6, 0);
     ctx.lineTo(-2, -4.5);
@@ -674,6 +745,45 @@ export class CanvasRenderer {
       ctx.rotate(-snapshot.worldAngle);
     } else {
       ctx.rotate(player.angle + Math.PI * 0.5);
+    }
+
+    // Subtle golden-orange Phoenix Pact wing halo when revival pact is active
+    if (snapshot.abilities.hasPhoenixPact) {
+      const flap = Math.sin(this.animClock * 7.2) * 2.2;
+      const haloPulse = 0.58 + 0.18 * Math.sin(this.animClock * 5.4);
+      ctx.save();
+      ctx.globalAlpha = haloPulse;
+      // Soft golden-amber warmth behind the hero
+      ctx.beginPath();
+      ctx.arc(0, -1, sz * 0.58, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(255, 148, 42, 0.18)';
+      ctx.fill();
+      // Left & right golden-orange phoenix wing plumes
+      for (let side = -1; side <= 1; side += 2) {
+        ctx.fillStyle = '#ff7b24';
+        ctx.beginPath();
+        ctx.moveTo(side * 5, 2);
+        ctx.lineTo(side * (sz * 0.62), -sz * 0.34 + flap);
+        ctx.lineTo(side * (sz * 0.5), 2 + flap * 0.5);
+        ctx.lineTo(side * (sz * 0.36), 8);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#ffe066';
+        ctx.beginPath();
+        ctx.moveTo(side * 6, 1);
+        ctx.lineTo(side * (sz * 0.48), -sz * 0.24 + flap * 0.8);
+        ctx.lineTo(side * (sz * 0.34), 3 + flap * 0.35);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Subtle golden halo arc above crown
+      ctx.beginPath();
+      ctx.ellipse(0, -sz * 0.52, sz * 0.28, sz * 0.09, 0, 0, TWO_PI);
+      ctx.strokeStyle = '#ffe878';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Golden Arcane Aegis ward ring when shielded
@@ -719,17 +829,18 @@ export class CanvasRenderer {
     const fade = 1 - Math.min(1, ghost.ageSec / ghost.durationSec);
     const orbitR = this.config.playerOrbitRadius;
     const sprite = this.spriteBank.getFrame('run1', skin);
+    const theme = FIRE_THEMES[ghost.element];
     const sz = 32;
 
     ctx.save();
     ctx.translate(Math.cos(ghost.angle) * orbitR, Math.sin(ghost.angle) * orbitR);
     ctx.rotate(-worldAngle);
-    ctx.globalAlpha = fade * 0.48;
+    ctx.globalAlpha = fade * 0.5;
     ctx.beginPath();
-    ctx.arc(0, 0, 14, 0, TWO_PI);
-    ctx.fillStyle = ghost.element === 'green' ? '#63ff91' : '#7ae8ff';
+    ctx.arc(0, 0, 14.5, 0, TWO_PI);
+    ctx.fillStyle = theme.dashAura;
     ctx.fill();
-    ctx.globalAlpha = fade * 0.65;
+    ctx.globalAlpha = fade * 0.66;
     if (Math.cos(ghost.angle + worldAngle) < 0) ctx.scale(-1, 1);
     ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
     ctx.restore();
@@ -738,83 +849,137 @@ export class CanvasRenderer {
   private drawFrostNova(ctx: CanvasRenderingContext2D, wave: FrostNovaWave): void {
     const p = Math.min(1, Math.max(0, wave.ageSec / wave.durationSec));
     const fade = 1 - p;
-    const outerColor = wave.element === 'green' ? '#70ffd4' : '#70e2ff';
-    const coreColor = '#f0fbff';
+    const theme = FIRE_THEMES[wave.element];
+    const evolved = Boolean(wave.evolved);
+    const outerColor = evolved ? '#54f0ff' : theme.novaOuter;
+    const coreColor = evolved ? '#ffffff' : theme.novaCore;
 
     ctx.save();
+    // Primary frost/consecrated shockwave ring
     ctx.beginPath();
     ctx.arc(0, 0, wave.radius, 0, TWO_PI);
     ctx.strokeStyle = outerColor;
-    ctx.globalAlpha = fade * 0.85;
-    ctx.lineWidth = Math.max(3, 12 * fade);
+    ctx.globalAlpha = fade * (evolved ? 0.92 : 0.85);
+    ctx.lineWidth = Math.max(3, (evolved ? 15 : 12) * fade);
     ctx.stroke();
 
+    // Crisp bright inner core rim
     ctx.beginPath();
     ctx.arc(0, 0, Math.max(4, wave.radius - 6), 0, TWO_PI);
     ctx.strokeStyle = coreColor;
-    ctx.globalAlpha = fade * 0.65;
-    ctx.lineWidth = Math.max(1.5, 4 * fade);
+    ctx.globalAlpha = fade * (evolved ? 0.85 : 0.65);
+    ctx.lineWidth = Math.max(1.5, (evolved ? 5.2 : 4) * fade);
     ctx.stroke();
 
-    // 12 crisp ice crystal shards riding the frost wave rim
-    ctx.fillStyle = coreColor;
-    ctx.globalAlpha = fade * 0.9;
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * TWO_PI + p * 0.45;
+    if (evolved) {
+      // Absolute Zero: secondary trailing cyan-white crystalline shockwave ring
+      const innerWaveR = Math.max(4, wave.radius - 16);
+      ctx.beginPath();
+      ctx.arc(0, 0, innerWaveR, 0, TWO_PI);
+      ctx.strokeStyle = '#9cf8ff';
+      ctx.globalAlpha = fade * 0.62;
+      ctx.lineWidth = Math.max(1.5, 4.5 * fade);
+      ctx.stroke();
+    }
+
+    // Crisp frost crystal shards riding the shockwave rim (18 shards for Absolute Zero, 12 standard)
+    const shardCount = evolved ? 18 : 12;
+    const baseShardSz = evolved ? 9 : 7;
+    for (let i = 0; i < shardCount; i++) {
+      const a = (i / shardCount) * TWO_PI + p * (evolved ? 0.65 : 0.45);
       const sx = Math.cos(a) * wave.radius;
       const sy = Math.sin(a) * wave.radius;
-      const sz = Math.max(3, 7 * fade);
+      const sz = Math.max(3, baseShardSz * fade);
+      if (evolved) {
+        ctx.fillStyle = outerColor;
+        ctx.globalAlpha = fade * 0.9;
+        ctx.fillRect(sx - sz * 0.6, sy - sz * 0.6, sz * 1.2, sz * 1.2);
+      }
+      ctx.fillStyle = coreColor;
+      ctx.globalAlpha = fade * 0.95;
       ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
     }
     ctx.restore();
   }
 
+  private traceJaggedBoltPath(
+    ctx: CanvasRenderingContext2D,
+    bolt: LightningBolt,
+    lw: number,
+    color: string,
+    alpha: number,
+    jitterScale: number,
+    phaseOffset: number,
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(bolt.points[0]!.x, bolt.points[0]!.y);
+    const frameTick = Math.floor(bolt.ageSec * 40);
+    for (let i = 1; i < bolt.points.length; i++) {
+      const a = bolt.points[i - 1]!;
+      const b = bolt.points[i]!;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len;
+      const ny = dx / len;
+      const steps = 4;
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps;
+        const jitter = Math.sin(bolt.id * 13 + i * 7 + s * 19 + frameTick + phaseOffset) * jitterScale;
+        ctx.lineTo(a.x + dx * t + nx * jitter, a.y + dy * t + ny * jitter);
+      }
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.globalAlpha = alpha;
+    ctx.stroke();
+  }
+
   private drawLightningBolt(ctx: CanvasRenderingContext2D, bolt: LightningBolt): void {
     if (bolt.points.length < 2) return;
     const fade = 1 - Math.min(1, bolt.ageSec / bolt.durationSec);
-    const outerColor = bolt.element === 'green' ? '#52ff7d' : '#ffe35c';
-    const midColor = bolt.element === 'green' ? '#c8ff96' : '#85e8ff';
+    const theme = FIRE_THEMES[bolt.element];
+    const evolved = Boolean(bolt.evolved);
 
     ctx.save();
     ctx.lineCap = 'square';
     ctx.lineJoin = 'miter';
 
-    const drawJaggedPath = (lw: number, color: string, alpha: number): void => {
-      ctx.beginPath();
-      ctx.moveTo(bolt.points[0]!.x, bolt.points[0]!.y);
+    if (evolved) {
+      // Tempest Sovereign: wider blazing golden-cyan crackling arcs
+      this.traceJaggedBoltPath(ctx, bolt, 15 * fade, '#ffd84d', fade * 0.54, 11.5, 0);
+      this.traceJaggedBoltPath(ctx, bolt, 8 * fade, '#5ef2ff', fade * 0.92, 9.5, 0);
+      this.traceJaggedBoltPath(ctx, bolt, 3.6 * fade, '#ffe875', fade * 0.82, 13.5, 3.1);
+      this.traceJaggedBoltPath(ctx, bolt, 3.0 * fade, '#ffffff', fade, 9.5, 0);
+
       for (let i = 1; i < bolt.points.length; i++) {
-        const a = bolt.points[i - 1]!;
-        const b = bolt.points[i]!;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const len = Math.max(1, Math.hypot(dx, dy));
-        const nx = -dy / len;
-        const ny = dx / len;
-        const steps = 4;
-        for (let s = 1; s < steps; s++) {
-          const t = s / steps;
-          const jitter = Math.sin(bolt.id * 13 + i * 7 + s * 19 + Math.floor(bolt.ageSec * 40)) * 9;
-          ctx.lineTo(a.x + dx * t + nx * jitter, a.y + dy * t + ny * jitter);
-        }
-        ctx.lineTo(b.x, b.y);
+        const pt = bolt.points[i]!;
+        const outerSz = Math.max(6, 17 * fade);
+        const midSz = Math.max(4, 11.5 * fade);
+        const coreSz = Math.max(3, 6.5 * fade);
+        ctx.globalAlpha = fade * 0.85;
+        ctx.fillStyle = '#ffd84d';
+        ctx.fillRect(pt.x - outerSz * 0.5, pt.y - outerSz * 0.5, outerSz, outerSz);
+        ctx.fillStyle = '#63f0ff';
+        ctx.fillRect(pt.x - midSz * 0.5, pt.y - midSz * 0.5, midSz, midSz);
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(pt.x - coreSz * 0.5, pt.y - coreSz * 0.5, coreSz, coreSz);
       }
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lw;
-      ctx.globalAlpha = alpha;
-      ctx.stroke();
-    };
+    } else {
+      this.traceJaggedBoltPath(ctx, bolt, 9 * fade, theme.boltOuter, fade * 0.55, 9, 0);
+      this.traceJaggedBoltPath(ctx, bolt, 4.5 * fade, theme.boltMid, fade * 0.9, 9, 0);
+      this.traceJaggedBoltPath(ctx, bolt, 2 * fade, '#ffffff', fade, 9, 0);
 
-    drawJaggedPath(9 * fade, outerColor, fade * 0.55);
-    drawJaggedPath(4.5 * fade, midColor, fade * 0.9);
-    drawJaggedPath(2 * fade, '#ffffff', fade);
-
-    // Bright electric node bursts on each chained monster position
-    ctx.fillStyle = '#ffffff';
-    ctx.globalAlpha = fade;
-    for (let i = 1; i < bolt.points.length; i++) {
-      const pt = bolt.points[i]!;
-      const sz = Math.max(4, 12 * fade);
-      ctx.fillRect(pt.x - sz * 0.5, pt.y - sz * 0.5, sz, sz);
+      // Bright electric node bursts on each chained monster position
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = fade;
+      for (let i = 1; i < bolt.points.length; i++) {
+        const pt = bolt.points[i]!;
+        const sz = Math.max(4, 12 * fade);
+        ctx.fillRect(pt.x - sz * 0.5, pt.y - sz * 0.5, sz, sz);
+      }
     }
     ctx.restore();
   }
@@ -822,16 +987,29 @@ export class CanvasRenderer {
   private drawFireball(ctx: CanvasRenderingContext2D, fb: FireballProjectile): void {
     const cosA = Math.cos(fb.angle), sinA = Math.sin(fb.angle);
     const theme = FIRE_THEMES[fb.element];
+    const evolved = Boolean(fb.evolved);
+    const trailSteps = evolved ? 8 : 5;
+    const trailSpacing = evolved ? 7.6 : 8.5;
+    const maxTrailSz = evolved ? 13 : 9;
 
-    for (let i = 1; i <= 5; i++) {
-      const r = fb.distance - i * 8.5;
+    for (let i = 1; i <= trailSteps; i++) {
+      const r = fb.distance - i * trailSpacing;
       if (r < this.config.coreRadius) continue;
-      const t = 1 - i / 6;
-      const sz = Math.max(3, t * 9);
-      const jitter = Math.sin(fb.ageSec * 45 + i * 2.1) * 3.2;
-      ctx.fillStyle = theme.trail[i <= 2 ? 0 : i <= 4 ? 1 : 2];
-      ctx.globalAlpha = t * 0.85;
-      ctx.fillRect(cosA * r - sinA * jitter - sz * 0.5, sinA * r + cosA * jitter - sz * 0.5, sz, sz);
+      const t = 1 - i / (trailSteps + 1);
+      const sz = Math.max(3, t * maxTrailSz);
+      const jitter = Math.sin(fb.ageSec * 45 + i * 2.1) * (evolved ? 4.4 : 3.2);
+      const tx = cosA * r - sinA * jitter;
+      const ty = sinA * r + cosA * jitter;
+      ctx.fillStyle = evolved && i % 2 === 1 ? '#ffe875' : theme.trail[i <= 2 ? 0 : i <= 5 ? 1 : 2];
+      ctx.globalAlpha = t * (evolved ? 0.92 : 0.85);
+      ctx.fillRect(tx - sz * 0.5, ty - sz * 0.5, sz, sz);
+      if (evolved && i <= 5) {
+        // Blazing golden meteor spark flecks flaking off the wake
+        const sparkOff = (i % 2 === 0 ? 1 : -1) * (5 + i * 1.1);
+        const ssz = Math.max(2, t * 5);
+        ctx.fillStyle = '#ffaa2b';
+        ctx.fillRect(tx - sinA * sparkOff - ssz * 0.5, ty + cosA * sparkOff - ssz * 0.5, ssz, ssz);
+      }
     }
     ctx.globalAlpha = 1;
 
@@ -839,7 +1017,26 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(cosA * fb.distance, sinA * fb.distance);
     ctx.rotate(fb.angle + Math.PI * 0.5);
-    ctx.drawImage(sprite, -14, -14, 28, 28);
+    if (evolved) {
+      // Meteor Cataclysm: blazing 38×38 golden-halo meteor
+      const pulse = 1 + Math.sin(fb.ageSec * 30) * 0.09;
+      ctx.beginPath();
+      ctx.arc(0, 0, 21.5 * pulse, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(255, 196, 48, 0.34)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd84d';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 14.5, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(255, 248, 204, 0.28)';
+      ctx.fill();
+
+      ctx.drawImage(sprite, -19, -19, 38, 38);
+    } else {
+      ctx.drawImage(sprite, -14, -14, 28, 28);
+    }
     ctx.restore();
   }
 
@@ -904,8 +1101,41 @@ export class CanvasRenderer {
       ctx.fillRect(-3, -3.5, 9, 7);
       ctx.fillStyle = '#fffbe0';
       ctx.fillRect(1, -2, 4, 4);
+    } else if (proj.kind === 'arcane_orb') {
+      // Pulsing royal-purple / magenta glowing rune orb fired by Blood Cultists & Malakor the Crypt Lich
+      const pulse = 1 + Math.sin(proj.ageSec * 24) * 0.14;
+      const runeSpin = proj.ageSec * 6.5;
+      ctx.fillStyle = 'rgba(204, 66, 255, 0.34)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 12 * pulse, 0, TWO_PI);
+      ctx.fill();
+
+      // Orbiting magenta rune pips
+      ctx.fillStyle = '#f08cff';
+      for (let k = 0; k < 4; k++) {
+        const ra = runeSpin + k * (Math.PI * 0.5);
+        const rx = Math.cos(ra) * 9.5;
+        const ry = Math.sin(ra) * 9.5;
+        ctx.fillRect(rx - 1.5, ry - 1.5, 3, 3);
+      }
+
+      // Layered 64-bit crisp orb body
+      ctx.fillStyle = '#2d0a4d';
+      ctx.beginPath();
+      ctx.arc(0, 0, 7.6 * pulse, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = '#9926e6';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.1 * pulse, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = '#ff5ee6';
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.1 * pulse, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = '#fff2ff';
+      ctx.fillRect(-2, -2, 4, 4);
     } else {
-      // Neon-violet venom bolt spat by Shadow Bats (Tier II+)
+      // Neon-violet venom bolt spat by Shadow Bats & Plague Doctors
       ctx.fillStyle = 'rgba(181, 107, 255, 0.36)';
       ctx.fillRect(-12, -4.5, 22, 9);
       ctx.fillStyle = '#7a2ee6';
@@ -936,13 +1166,19 @@ export class CanvasRenderer {
     const baseFps =
       creature.kind === 'shadow_bat'
         ? 10.5
-        : creature.kind === 'goblin'
-          ? 9.0
-          : creature.kind === 'skeleton'
-            ? 7.5
-            : creature.kind === 'dragon'
-              ? 7.0
-              : 6.5;
+        : creature.kind === 'dire_wolf'
+          ? 9.5
+          : creature.kind === 'goblin'
+            ? 9.0
+            : creature.kind === 'gargoyle'
+              ? 8.5
+              : creature.kind === 'skeleton' || creature.kind === 'slime_knight'
+                ? 7.5
+                : creature.kind === 'dragon' || creature.kind === 'boss_elder_wyrm'
+                  ? 7.0
+                  : creature.kind === 'iron_golem' || creature.kind === 'boss_goblin_king' || creature.kind === 'boss_dread_knight'
+                    ? 5.8
+                    : 6.5;
     const animSpeed = baseFps * (isChilled ? 0.5 : 1);
     const frameIdx = (Math.floor(creature.animTime * animSpeed) % 4) as 0 | 1 | 2 | 3;
     const sprite = this.creatureSprites.getFrame(creature.kind, frameIdx);
@@ -951,7 +1187,12 @@ export class CanvasRenderer {
     const px = Math.cos(creature.angle) * r;
     const py = Math.sin(creature.angle) * r;
     const screenAngle = creature.angle + worldAngle;
-    const isFlying = creature.kind === 'shadow_bat' || creature.kind === 'dragon';
+    const isFlying =
+      creature.kind === 'shadow_bat' ||
+      creature.kind === 'dragon' ||
+      creature.kind === 'gargoyle' ||
+      creature.kind === 'boss_lich_lord' ||
+      creature.kind === 'boss_elder_wyrm';
 
     ctx.save();
     ctx.translate(px, py);
@@ -967,13 +1208,53 @@ export class CanvasRenderer {
     ctx.fillStyle = isFlying ? 'rgba(6, 4, 10, 0.44)' : 'rgba(6, 4, 10, 0.64)';
     ctx.fill();
 
-    // Subtle ground aura for Frost slow, Armored Elites (Wave 6+), or boss-class monsters
+    // Dramatic pulsing crimson-gold boss ground sigil ring & crisp aura for Siege Bosses
+    if (creature.isBoss) {
+      const bossPulse = 0.5 + 0.5 * Math.sin(this.animClock * 6.4);
+      const sigilR = sz * 0.56;
+      // Subtle crimson aura behind boss silhouette
+      ctx.beginPath();
+      ctx.arc(0, 0, sz * (0.5 + bossPulse * 0.04), 0, TWO_PI);
+      ctx.fillStyle = 'rgba(218, 30, 58, 0.19)';
+      ctx.fill();
+
+      // Pulsing outer crimson ground sigil ring
+      ctx.beginPath();
+      ctx.arc(0, 0, sigilR, 0, TWO_PI);
+      ctx.strokeStyle = '#ff3b5c';
+      ctx.globalAlpha = 0.72 + bossPulse * 0.26;
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+
+      // Inner dashed antique-gold rune ring
+      ctx.beginPath();
+      ctx.arc(0, 0, sigilR - 5.5, 0, TWO_PI);
+      ctx.strokeStyle = '#ffd85c';
+      ctx.globalAlpha = 0.68 + bossPulse * 0.22;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash(BOSS_SIGIL_DASH);
+      ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+
+      // 4 slowly rotating golden cardinal sigil gems on the boss ring
+      ctx.fillStyle = '#ffe580';
+      ctx.globalAlpha = 0.9;
+      for (let k = 0; k < 4; k++) {
+        const ga = this.animClock * 1.15 + k * (Math.PI * 0.5);
+        const gx = Math.cos(ga) * sigilR;
+        const gy = Math.sin(ga) * sigilR;
+        ctx.fillRect(gx - 2.4, gy - 2.4, 4.8, 4.8);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Subtle ground aura for Frost slow, Armored Elites (Wave 6+), or boss-class regular monsters
     if (isChilled) {
       ctx.beginPath();
       ctx.ellipse(0, shadowY - 2, sz * 0.44, sz * 0.22, 0, 0, TWO_PI);
       ctx.fillStyle = 'rgba(112, 226, 255, 0.28)';
       ctx.fill();
-    } else if (creature.eliteTier > 0) {
+    } else if (!creature.isBoss && creature.eliteTier > 0) {
       ctx.beginPath();
       ctx.ellipse(0, shadowY - 1, sz * 0.44, sz * 0.19, 0, 0, TWO_PI);
       ctx.strokeStyle = creature.eliteTier >= 2 ? '#ff4d6d' : '#ffd257';
@@ -981,16 +1262,35 @@ export class CanvasRenderer {
       ctx.stroke();
       ctx.fillStyle = creature.eliteTier >= 2 ? 'rgba(255, 59, 92, 0.24)' : 'rgba(255, 210, 87, 0.22)';
       ctx.fill();
-    } else if (creature.kind === 'dragon') {
+    } else if (!creature.isBoss && creature.kind === 'dragon') {
       ctx.beginPath();
       ctx.arc(0, 2, sz * 0.44, 0, TWO_PI);
       ctx.fillStyle = 'rgba(255, 110, 42, 0.22)';
       ctx.fill();
-    } else if (creature.kind === 'dark_knight') {
+    } else if (!creature.isBoss && creature.kind === 'dark_knight') {
       ctx.beginPath();
       ctx.ellipse(0, shadowY - 2, sz * 0.4, sz * 0.18, 0, 0, TWO_PI);
       ctx.fillStyle = 'rgba(230, 41, 57, 0.26)';
       ctx.fill();
+    }
+
+    // Subtle emerald venom indicator ring under poisoned monsters (Elder Witch hex)
+    if (creature.poisonSec && creature.poisonSec > 0) {
+      const venomPulse = 0.65 + 0.35 * Math.sin(this.animClock * 9.5 + creature.id);
+      ctx.beginPath();
+      ctx.ellipse(0, shadowY - 1, sz * 0.45, sz * 0.2, 0, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(56, 224, 96, 0.2)';
+      ctx.fill();
+      ctx.strokeStyle = '#4ef274';
+      ctx.globalAlpha = venomPulse;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      // Two tiny emerald venom bubbles rising softly beside the monster
+      const rise = (this.animClock * 18 + creature.id * 7) % 12;
+      ctx.fillStyle = '#8cff9e';
+      ctx.fillRect(-sz * 0.32, shadowY - 5 - rise, 3, 3);
+      ctx.fillRect(sz * 0.28, shadowY - 9 - ((rise + 6) % 12), 2.5, 2.5);
+      ctx.globalAlpha = 1;
     }
 
     // Flip horizontally so monsters on the right half face LEFT toward the center wizard, and vice versa!
@@ -1008,6 +1308,24 @@ export class CanvasRenderer {
     ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
     ctx.restore();
 
+    // Tactile crisp bright highlight ring / hit flash on damaged multi-hit elites & bosses
+    if (creature.hitFlashSec && creature.hitFlashSec > 0) {
+      const hitRatio = Math.min(1, creature.hitFlashSec / 0.14);
+      ctx.beginPath();
+      ctx.arc(0, bobY, sz * 0.34, 0, TWO_PI);
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = hitRatio * 0.38;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, bobY, sz * (0.42 + (1 - hitRatio) * 0.1), 0, TWO_PI);
+      ctx.strokeStyle = '#fff9de';
+      ctx.globalAlpha = hitRatio * 0.92;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
     // Crisp ranged wind-up telegraph glint right in front of the aiming monster before firing!
     if (creature.telegraphSec > 0 && creature.rangedKind !== null) {
       const pulse = 0.7 + 0.3 * Math.sin(this.animClock * 36);
@@ -1018,7 +1336,9 @@ export class CanvasRenderer {
             ? '#ff3b5c'
             : creature.rangedKind === 'venom_bolt'
               ? '#d88aff'
-              : '#75f6ff';
+              : creature.rangedKind === 'arcane_orb'
+                ? '#e070ff'
+                : '#75f6ff';
       const gx = faceLeft ? -sz * 0.34 : sz * 0.34;
       const gy = bobY - sz * 0.06;
       const arm = 7.5 * pulse;
@@ -1029,8 +1349,39 @@ export class CanvasRenderer {
       ctx.fillRect(gx - 2.2, gy - 2.2, 4.4, 4.4);
     }
 
-    // Crisp Armored Elite HP pips above the monster's head for Wave 6+ multi-hit monsters
-    if (creature.maxHp > 1) {
+    // Clean multi-segment mini HP bar above Siege Bosses, or crisp HP pips for multi-hit elites
+    if (creature.isBoss) {
+      const barW = Math.max(54, Math.round(sz * 0.8));
+      const barH = 6;
+      const barX = -barW * 0.5;
+      const barY = -sz * 0.58 + bobY;
+      const hpRatio = Math.max(0, Math.min(1, creature.hp / Math.max(1, creature.maxHp)));
+      const fillW = Math.round(barW * hpRatio);
+
+      // Dark frame + subtle gold cap trim
+      ctx.fillStyle = '#12070c';
+      ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
+      ctx.fillStyle = '#d9a441';
+      ctx.fillRect(barX - 2, barY - 2, 2, barH + 4);
+      ctx.fillRect(barX + barW, barY - 2, 2, barH + 4);
+      // Empty trough
+      ctx.fillStyle = '#36131c';
+      ctx.fillRect(barX, barY, barW, barH);
+      // Active crimson-gold health fill
+      if (fillW > 0) {
+        ctx.fillStyle = hpRatio <= 0.5 ? '#ff3355' : '#e62e49';
+        ctx.fillRect(barX, barY, fillW, barH);
+        ctx.fillStyle = '#ffd257';
+        ctx.fillRect(barX, barY, fillW, 2);
+      }
+      // Clean multi-segment tick dividers (8 crisp segments)
+      const segments = 8;
+      ctx.fillStyle = '#12070c';
+      for (let s = 1; s < segments; s++) {
+        const sx = Math.round(barX + (barW * s) / segments);
+        ctx.fillRect(sx, barY, 1, barH);
+      }
+    } else if (creature.maxHp > 1) {
       const pipW = 5;
       const pipGap = 2;
       const totalW = creature.maxHp * pipW + (creature.maxHp - 1) * pipGap;
@@ -1048,6 +1399,290 @@ export class CanvasRenderer {
             : '#3d2a30';
         ctx.fillRect(x, barY, pipW, 4);
       }
+    }
+
+    ctx.restore();
+  }
+
+  private drawPickups(ctx: CanvasRenderingContext2D, pickups: readonly ArenaPickup[], worldAngle: number): void {
+    const count = pickups.length;
+    if (count === 0) return;
+
+    for (let i = 0; i < count; i++) {
+      const p = pickups[i]!;
+      if (p.distance > this.config.spawnRadius * 1.03 || p.distance < this.config.coreRadius * 0.45) continue;
+      // Subtle despawn warning blink in the final 1.8s
+      const rem = p.maxAgeSec - p.ageSec;
+      if (rem < 1.8 && Math.floor(this.animClock * 14) % 2 === 0) continue;
+
+      const px = Math.cos(p.angle) * p.distance;
+      const py = Math.sin(p.angle) * p.distance;
+      const bobY = Math.sin(this.animClock * 5.2 + p.id * 1.9) * 2.2;
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(-worldAngle);
+
+      // Grounded contact shadow ellipse
+      ctx.beginPath();
+      ctx.ellipse(0, 8.5, 6.2, 2.3, 0, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(6, 4, 12, 0.52)';
+      ctx.fill();
+
+      ctx.translate(0, bobY);
+
+      if (p.kind === 'gold') {
+        // Spinning gleaming 64-bit Gold Coin medallion with $/shine
+        const spin = Math.max(0.32, Math.abs(Math.cos(this.animClock * 4.6 + p.id * 1.3)));
+        ctx.beginPath();
+        ctx.arc(0, 0, 10.5, 0, TWO_PI);
+        ctx.fillStyle = 'rgba(255, 214, 72, 0.22)';
+        ctx.fill();
+
+        ctx.scale(spin, 1);
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.8, 0, TWO_PI);
+        ctx.fillStyle = '#382105';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(0, 0, 6.6, 0, TWO_PI);
+        ctx.fillStyle = '#d48d17';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.5, 0, TWO_PI);
+        ctx.fillStyle = '#ffd94a';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(-1, -1, 3.6, 0, TWO_PI);
+        ctx.fillStyle = '#fff39e';
+        ctx.fill();
+
+        if (spin > 0.52) {
+          // Crisp embossed '$' pixel mark + specular gleam
+          ctx.fillStyle = '#8f5208';
+          ctx.fillRect(-0.8, -4.2, 1.6, 8.4);
+          ctx.fillRect(-2.6, -2.8, 5.2, 1.3);
+          ctx.fillRect(-2.6, -0.5, 5.2, 1.3);
+          ctx.fillRect(-2.6, 1.7, 5.2, 1.3);
+          ctx.fillRect(-2.6, -2.8, 1.4, 3.4);
+          ctx.fillRect(1.2, -0.5, 1.4, 3.4);
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-3.4, -4.2, 2.2, 2.2);
+      } else if (p.kind === 'mana_gem') {
+        // Glowing faceted Cyan Mana Gem diamond
+        const pulse = 1 + Math.sin(this.animClock * 6.5 + p.id) * 0.08;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11 * pulse, 0, TWO_PI);
+        ctx.fillStyle = 'rgba(76, 238, 255, 0.28)';
+        ctx.fill();
+
+        // Outer dark sapphire diamond outline
+        ctx.beginPath();
+        ctx.moveTo(0, -9.5);
+        ctx.lineTo(7.4, 0);
+        ctx.lineTo(0, 9.5);
+        ctx.lineTo(-7.4, 0);
+        ctx.closePath();
+        ctx.fillStyle = '#072438';
+        ctx.fill();
+
+        // Lower-right deep teal facet
+        ctx.beginPath();
+        ctx.moveTo(0, -8);
+        ctx.lineTo(6, 0);
+        ctx.lineTo(0, 8);
+        ctx.lineTo(-6, 0);
+        ctx.closePath();
+        ctx.fillStyle = '#0f8db8';
+        ctx.fill();
+
+        // Upper-left blazing cyan facet
+        ctx.beginPath();
+        ctx.moveTo(0, -8);
+        ctx.lineTo(2, -1);
+        ctx.lineTo(0, 4);
+        ctx.lineTo(-6, 0);
+        ctx.closePath();
+        ctx.fillStyle = '#5ef4ff';
+        ctx.fill();
+
+        // Crisp white specular highlight facet & star twinkle
+        ctx.beginPath();
+        ctx.moveTo(0, -6.5);
+        ctx.lineTo(1.5, -1.5);
+        ctx.lineTo(-3.6, -0.5);
+        ctx.closePath();
+        ctx.fillStyle = '#f2ffff';
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-1, -10.5, 2, 2);
+      } else {
+        // Pulsing Scarlet Heart Drop (♥)
+        const beat = 1 + Math.sin(this.animClock * 7.8 + p.id) * 0.11;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11 * beat, 0, TWO_PI);
+        ctx.fillStyle = 'rgba(255, 59, 92, 0.3)';
+        ctx.fill();
+
+        ctx.scale(beat, beat);
+        // Dark ruby pixel outline
+        ctx.beginPath();
+        ctx.moveTo(0, 8.2);
+        ctx.lineTo(-8.2, 0.2);
+        ctx.arc(-4.1, -2.6, 4.4, Math.PI, 0, false);
+        ctx.arc(4.1, -2.6, 4.4, Math.PI, 0, false);
+        ctx.lineTo(8.2, 0.2);
+        ctx.closePath();
+        ctx.fillStyle = '#380612';
+        ctx.fill();
+
+        // Rich crimson heart body
+        ctx.beginPath();
+        ctx.moveTo(0, 6.6);
+        ctx.lineTo(-6.8, 0);
+        ctx.arc(-3.4, -2.4, 3.5, Math.PI, 0, false);
+        ctx.arc(3.4, -2.4, 3.5, Math.PI, 0, false);
+        ctx.lineTo(6.8, 0);
+        ctx.closePath();
+        ctx.fillStyle = '#e62246';
+        ctx.fill();
+
+        // Bright scarlet inner highlight + crisp white shine pixel
+        ctx.fillStyle = '#ff5c7c';
+        ctx.fillRect(-5, -3.5, 3.4, 3.2);
+        ctx.fillRect(1.5, -3.5, 2.8, 2.6);
+        ctx.fillStyle = '#fff0f5';
+        ctx.fillRect(-4.6, -4.1, 2.2, 2.2);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private drawOrbitingOrbs(ctx: CanvasRenderingContext2D, orbs: readonly OrbitingOrb[]): void {
+    const count = orbs.length;
+    if (count === 0) return;
+
+    for (let i = 0; i < count; i++) {
+      const orb = orbs[i]!;
+      const theme = FIRE_THEMES[orb.element];
+      const ox = Math.cos(orb.angle) * orb.radius;
+      const oy = Math.sin(orb.angle) * orb.radius;
+      const pulse = 1 + Math.sin(this.animClock * 10 + i * 2.1) * 0.1;
+
+      // Subtle motion wake arc along the familiar orbit
+      ctx.beginPath();
+      ctx.arc(0, 0, orb.radius, orb.angle - (orb.evolved ? 0.44 : 0.26), orb.angle);
+      ctx.strokeStyle = orb.evolved ? '#ffd85c' : theme.mid;
+      ctx.globalAlpha = orb.evolved ? 0.52 : 0.34;
+      ctx.lineWidth = orb.evolved ? 3.2 : 2.2;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.save();
+      ctx.translate(ox, oy);
+
+      if (orb.evolved) {
+        // Orbital Blade Ring: spinning golden-edged rune blades around each orb
+        ctx.beginPath();
+        ctx.arc(0, 0, 14.5 * pulse, 0, TWO_PI);
+        ctx.fillStyle = 'rgba(255, 216, 92, 0.24)';
+        ctx.fill();
+
+        const bladeSpin = this.animClock * 11.5 + i * 2.1;
+        for (let b = 0; b < 3; b++) {
+          ctx.save();
+          ctx.rotate(bladeSpin + b * (TWO_PI / 3));
+          // Dark metallic backing edge
+          ctx.fillStyle = '#291b0c';
+          ctx.beginPath();
+          ctx.moveTo(4, -2.4);
+          ctx.lineTo(15.5, -1.2);
+          ctx.lineTo(17.5, 0.5);
+          ctx.lineTo(13, 2.8);
+          ctx.lineTo(4, 2.2);
+          ctx.closePath();
+          ctx.fill();
+          // Golden-edged rune blade
+          ctx.fillStyle = '#ffd84d';
+          ctx.beginPath();
+          ctx.moveTo(5, -1.6);
+          ctx.lineTo(14.8, -0.6);
+          ctx.lineTo(16.2, 0.4);
+          ctx.lineTo(12.2, 1.8);
+          ctx.lineTo(5, 1.2);
+          ctx.closePath();
+          ctx.fill();
+          // Bright razor highlight
+          ctx.fillStyle = '#fffef0';
+          ctx.fillRect(6, -1.1, 8, 1);
+          ctx.restore();
+        }
+      }
+
+      // Glowing elemental Arcane Familiar Orb core
+      ctx.beginPath();
+      ctx.arc(0, 0, 10 * pulse, 0, TWO_PI);
+      ctx.fillStyle = theme.outer;
+      ctx.globalAlpha = 0.34;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.8, 0, TWO_PI);
+      ctx.fillStyle = theme.smoke;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.5, 0, TWO_PI);
+      ctx.fillStyle = theme.mid;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(-0.8, -0.8, 3.2, 0, TWO_PI);
+      ctx.fillStyle = theme.coreWarm;
+      ctx.fill();
+
+      ctx.fillStyle = theme.coreHot;
+      ctx.fillRect(-1.5, -1.5, 3, 3);
+      ctx.restore();
+    }
+  }
+
+  private drawFloatingTexts(ctx: CanvasRenderingContext2D, texts: readonly FloatingText[], worldAngle: number): void {
+    const count = texts.length;
+    if (count === 0) return;
+
+    ctx.save();
+    ctx.font = 'bold 13px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0e0814';
+    ctx.lineWidth = 3.4;
+
+    for (let i = 0; i < count; i++) {
+      const ft = texts[i]!;
+      const dur = ft.durationSec > 0.01 ? ft.durationSec : 0.8;
+      const p = Math.min(1, Math.max(0, ft.ageSec / dur));
+      const fade = p < 0.62 ? 1 : Math.max(0, (1 - p) / 0.38);
+      if (fade <= 0.01) continue;
+
+      const pop = p < 0.14 ? 0.78 + (p / 0.14) * 0.34 : 1.12 - Math.min(1, (p - 0.14) / 0.24) * 0.12;
+      const finalScale = ft.scale * pop;
+      const driftY = p * 26;
+
+      ctx.save();
+      ctx.translate(Math.cos(ft.angle) * ft.distance, Math.sin(ft.angle) * ft.distance);
+      ctx.rotate(-worldAngle);
+      ctx.translate(0, -driftY);
+      ctx.scale(finalScale, finalScale);
+      ctx.globalAlpha = fade;
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, 0, 0);
+      ctx.restore();
     }
 
     ctx.restore();

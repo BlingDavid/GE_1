@@ -4,7 +4,9 @@ import type {
   AdventurerSkin,
   BoonDefinition,
   BoonId,
+  BossState,
   EngineEvent,
+  FireballElement,
   GamePhase,
   PerformanceMetrics,
   SimulationSnapshot,
@@ -13,15 +15,38 @@ import { CreatureSpriteBank } from './engine/render/creatures';
 import { StageSpriteAtlas } from './engine/render/pixelCompiler';
 import { AdventurerSpriteBank } from './engine/render/sprite';
 import { LANDSCAPE_BIOMES } from './game/biomes';
-import { getBoonById } from './game/boons';
+import { getBoonById, getEvolutionBoons } from './game/boons';
+import { getHeroClass, HERO_CLASSES } from './game/classes';
 import { createDefaultGameConfig } from './game/config';
+import {
+  ACHIEVEMENTS,
+  ARMORY_UPGRADES,
+  BESTIARY_ENTRIES,
+  MAX_ASCENSION_LEVEL,
+  buyArmoryUpgrade,
+  computeMetaRunModifiers,
+  evaluateAchievements,
+  getArmoryNextCost,
+  getAscensionDescription,
+  getBestiaryEntry,
+  getDailyChallengeSeed,
+  getDiscoveredSpeciesCount,
+  getTotalArmoryRanks,
+  loadMetaState,
+  recordRunResults,
+  refundAllArmoryUpgrades,
+  saveMetaState,
+  setSelectedAscension,
+  unlockHeroClass,
+  type AchievementDefinition,
+  type AchievementId,
+  type MetaSaveState,
+  type RunRecordResult,
+} from './game/meta';
 
 const BEST_TIME_STORAGE_KEY = 'ge1_wildward_best_time_sec';
 
-const SKIN_OPTIONS: readonly { id: AdventurerSkin; label: string; meta: string }[] = [
-  { id: 'master_wizard', label: 'Master Wizard', meta: 'Red Fire · Gold Storm' },
-  { id: 'elder_witch', label: 'Elder Witch', meta: 'Green Fire · Hex Storm' },
-];
+type HubTabId = 'play' | 'armory' | 'bestiary' | 'grimoire' | 'achievements';
 
 function formatTime(sec: number): string {
   const safe = Math.max(0, sec);
@@ -56,13 +81,89 @@ function requireEl<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+function createPixelPreviewCanvas(
+  source: HTMLCanvasElement,
+  size: number,
+  className: string,
+  ariaLabel: string,
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  canvas.className = className;
+  canvas.setAttribute('aria-label', ariaLabel);
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(source, 0, 0, size, size);
+  }
+  return canvas;
+}
+
+function getAchievementProgressText(id: AchievementId, state: MetaSaveState): string {
+  switch (id) {
+    case 'first_blood':
+      return `${Math.min(state.totalKills, 1)} / 1 Slain`;
+    case 'goblin_bane':
+      return `${Math.min(state.totalKills, 50)} / 50 Slain`;
+    case 'horde_breaker':
+      return `${Math.min(state.totalKills, 250)} / 250 Slain`;
+    case 'legendary_slayer':
+      return `${Math.min(state.totalKills, 1000)} / 1,000 Slain`;
+    case 'wave_3':
+      return `Best Wave ${state.bestWave} / 3`;
+    case 'boss_slayer':
+      return `${Math.min(state.totalBossesSlain, 1)} / 1 Boss Slain`;
+    case 'bloodmoon_survivor':
+      return `Best Wave ${state.bestWave} / 6`;
+    case 'abyssal_warden':
+      return `Best Wave ${state.bestWave} / 11`;
+    case 'combo_15':
+      return `Best Combo x${state.bestCombo} / x15`;
+    case 'combo_35':
+      return `Best Combo x${state.bestCombo} / x35`;
+    case 'first_evolution':
+      return `${Math.min(state.totalEvolutions, 1)} / 1 Evolution`;
+    case 'armory_investor':
+      return `${Math.min(getTotalArmoryRanks(state), 5)} / 5 Upgrades`;
+    case 'full_roster':
+      return `${state.unlockedHeroes.length} / ${HERO_CLASSES.length} Heroes`;
+    case 'ascendant':
+      return `ASC 1+ Best Wave ${state.bestWaveAtAscensionPlus} / 5`;
+    case 'daily_challenger':
+      return `${Math.min(state.dailyRunsCompleted, 1)} / 1 Daily Run`;
+    case 'bestiary_scholar':
+      return `${Math.min(getDiscoveredSpeciesCount(state), 10)} / 10 Species`;
+  }
+}
+
+function getRarityLabel(boon: BoonDefinition): string {
+  if (boon.isEvolution || boon.rarity === 'legendary') return '★ EVOLUTION';
+  if (boon.rarity === 'epic') return 'EPIC';
+  if (boon.rarity === 'rare') return 'RARE';
+  return 'COMMON';
+}
+
+const ALL_ELEMENT_CLASSES: readonly string[] = [
+  'el-red',
+  'el-green',
+  'el-gold',
+  'el-violet',
+  'el-cyan',
+];
+
 function bootstrap(): void {
   const canvas = requireEl<HTMLCanvasElement>('game-canvas');
+
+  // In-Run HUD
   const hud = requireEl<HTMLElement>('hud');
   const hudBiomeName = requireEl<HTMLElement>('hud-biome-name');
   const hudTierLabel = requireEl<HTMLElement>('hud-tier-label');
   const hudStageLabel = requireEl<HTMLElement>('hud-stage-label');
   const hudKills = requireEl<HTMLElement>('hud-kills');
+  const hudGold = requireEl<HTMLElement>('hud-gold');
+  const hudCombo = requireEl<HTMLElement>('hud-combo');
   const hudBiomeProgress = requireEl<HTMLElement>('hud-biome-progress');
   const hudTimer = requireEl<HTMLElement>('hud-timer');
   const hudHearts = requireEl<HTMLElement>('hud-hearts');
@@ -71,6 +172,13 @@ function bootstrap(): void {
   const btnMute = requireEl<HTMLButtonElement>('btn-mute');
   const btnPause = requireEl<HTMLButtonElement>('btn-pause');
 
+  // Boss HUD
+  const bossHud = requireEl<HTMLElement>('boss-hud');
+  const bossHudName = requireEl<HTMLElement>('boss-hud-name');
+  const bossHpText = requireEl<HTMLElement>('boss-hp-text');
+  const bossHpFill = requireEl<HTMLElement>('boss-hp-fill');
+
+  // 4-Spell Action Bar
   const hudAbilities = requireEl<HTMLElement>('hud-fireball');
   const btnFireball = requireEl<HTMLButtonElement>('btn-fireball');
   const fireballPips = requireEl<HTMLElement>('fireball-pips');
@@ -82,33 +190,65 @@ function bootstrap(): void {
   const btnLightning = requireEl<HTMLButtonElement>('btn-lightning');
   const lightningStatus = requireEl<HTMLElement>('lightning-status');
 
+  // Telemetry & Toasts
   const perfPill = requireEl<HTMLElement>('perf-pill');
   const perfText = requireEl<HTMLElement>('perf-text');
-
   const biomeToast = requireEl<HTMLElement>('biome-toast');
   const biomeToastKicker = requireEl<HTMLElement>('biome-toast-kicker');
   const biomeToastTitle = requireEl<HTMLElement>('biome-toast-title');
+  const achievementToast = requireEl<HTMLElement>('achievement-toast');
+  const achToastIcon = requireEl<HTMLElement>('ach-toast-icon');
+  const achToastTitle = requireEl<HTMLElement>('ach-toast-title');
+  const achToastReward = requireEl<HTMLElement>('ach-toast-reward');
 
+  // Title Hub Elements
   const overlayTitle = requireEl<HTMLElement>('overlay-title');
-  const overlayBoon = requireEl<HTMLElement>('overlay-boon');
-  const boonCardsContainer = requireEl<HTMLElement>('boon-cards');
-  const boonBuildStrip = requireEl<HTMLElement>('boon-build-strip');
-  const overlayPause = requireEl<HTMLElement>('overlay-pause');
-  const pauseStageDesc = requireEl<HTMLElement>('pause-stage-desc');
-  const overlayGameOver = requireEl<HTMLElement>('overlay-gameover');
+  const hubGoldAmount = requireEl<HTMLElement>('hub-gold-amount');
+  const hubAscBadge = requireEl<HTMLElement>('hub-asc-badge');
+  const tabArmoryDot = requireEl<HTMLElement>('tab-armory-dot');
+  const tabBestiaryCount = requireEl<HTMLElement>('tab-bestiary-count');
+  const tabAchCount = requireEl<HTMLElement>('tab-ach-count');
+  const heroUnlockSummary = requireEl<HTMLElement>('hero-unlock-summary');
   const skinButtonsContainer = requireEl<HTMLElement>('skin-buttons');
   const siegeHeroSlot = requireEl<HTMLElement>('siege-hero-slot');
   const biomeButtonsContainer = requireEl<HTMLElement>('biome-buttons');
   const toggleEndless = requireEl<HTMLInputElement>('toggle-endless');
 
-  const btnPlay = requireEl<HTMLButtonElement>('btn-play');
-  const btnWatchAi = requireEl<HTMLButtonElement>('btn-watch-ai');
-  const btnResume = requireEl<HTMLButtonElement>('btn-resume');
-  const btnRestartPause = requireEl<HTMLButtonElement>('btn-restart-pause');
-  const btnMenuPause = requireEl<HTMLButtonElement>('btn-menu-pause');
-  const btnRetry = requireEl<HTMLButtonElement>('btn-retry');
-  const btnMenuGameOver = requireEl<HTMLButtonElement>('btn-menu-gameover');
+  // Ascension & Daily
+  const btnAscDec = requireEl<HTMLButtonElement>('btn-asc-dec');
+  const btnAscInc = requireEl<HTMLButtonElement>('btn-asc-inc');
+  const ascLevelDisplay = requireEl<HTMLElement>('asc-level-display');
+  const ascGoldBonus = requireEl<HTMLElement>('asc-gold-bonus');
+  const ascDesc = requireEl<HTMLElement>('asc-desc');
+  const btnDailyRun = requireEl<HTMLButtonElement>('btn-daily-run');
+  const dailyStatePill = requireEl<HTMLElement>('daily-state-pill');
+  const dailySeedLabel = requireEl<HTMLElement>('daily-seed-label');
+  const dailyBestLabel = requireEl<HTMLElement>('daily-best-label');
 
+  // Armory / Bestiary / Grimoire / Achievements
+  const armoryTotalRanks = requireEl<HTMLElement>('armory-total-ranks');
+  const btnArmoryRefund = requireEl<HTMLButtonElement>('btn-armory-refund');
+  const armoryGrid = requireEl<HTMLElement>('armory-grid');
+  const bestiaryProgress = requireEl<HTMLElement>('bestiary-progress');
+  const bestiaryGrid = requireEl<HTMLElement>('bestiary-grid');
+  const grimoireEvolutions = requireEl<HTMLElement>('grimoire-evolutions');
+  const lifeRuns = requireEl<HTMLElement>('life-runs');
+  const lifeKills = requireEl<HTMLElement>('life-kills');
+  const lifeWave = requireEl<HTMLElement>('life-wave');
+  const lifeBosses = requireEl<HTMLElement>('life-bosses');
+  const lifeAchCount = requireEl<HTMLElement>('life-ach-count');
+  const achievementsGrid = requireEl<HTMLElement>('achievements-grid');
+
+  // Boon Draft Overlay
+  const overlayBoon = requireEl<HTMLElement>('overlay-boon');
+  const boonCardsContainer = requireEl<HTMLElement>('boon-cards');
+  const boonBuildStrip = requireEl<HTMLElement>('boon-build-strip');
+  const btnBoonReroll = requireEl<HTMLButtonElement>('btn-boon-reroll');
+
+  // Pause & Game Over Overlays
+  const overlayPause = requireEl<HTMLElement>('overlay-pause');
+  const pauseStageDesc = requireEl<HTMLElement>('pause-stage-desc');
+  const overlayGameOver = requireEl<HTMLElement>('overlay-gameover');
   const gameoverRecord = requireEl<HTMLElement>('gameover-record');
   const gameoverBiome = requireEl<HTMLElement>('gameover-biome');
   const statTime = requireEl<HTMLElement>('stat-time');
@@ -117,33 +257,113 @@ function bootstrap(): void {
   const statTier = requireEl<HTMLElement>('stat-tier');
   const statWallsLabel = requireEl<HTMLElement>('stat-walls-label');
   const statWalls = requireEl<HTMLElement>('stat-walls');
+  const statGold = requireEl<HTMLElement>('stat-gold');
+  const statCombo = requireEl<HTMLElement>('stat-combo');
+  const statBosses = requireEl<HTMLElement>('stat-bosses');
+  const gameoverUnlocks = requireEl<HTMLElement>('gameover-unlocks');
+
+  // Action Buttons
+  const btnPlay = requireEl<HTMLButtonElement>('btn-play');
+  const btnWatchAi = requireEl<HTMLButtonElement>('btn-watch-ai');
+  const btnResume = requireEl<HTMLButtonElement>('btn-resume');
+  const btnRestartPause = requireEl<HTMLButtonElement>('btn-restart-pause');
+  const btnMenuPause = requireEl<HTMLButtonElement>('btn-menu-pause');
+  const btnRetry = requireEl<HTMLButtonElement>('btn-retry');
+  const btnMenuGameOver = requireEl<HTMLButtonElement>('btn-menu-gameover');
   const touchHint = requireEl<HTMLElement>('touch-hint');
 
+  const tabButtons: Readonly<Record<HubTabId, HTMLButtonElement>> = {
+    play: requireEl<HTMLButtonElement>('tab-btn-play'),
+    armory: requireEl<HTMLButtonElement>('tab-btn-armory'),
+    bestiary: requireEl<HTMLButtonElement>('tab-btn-bestiary'),
+    grimoire: requireEl<HTMLButtonElement>('tab-btn-grimoire'),
+    achievements: requireEl<HTMLButtonElement>('tab-btn-achievements'),
+  };
+
+  const tabPanels: Readonly<Record<HubTabId, HTMLElement>> = {
+    play: requireEl<HTMLElement>('panel-play'),
+    armory: requireEl<HTMLElement>('panel-armory'),
+    bestiary: requireEl<HTMLElement>('panel-bestiary'),
+    grimoire: requireEl<HTMLElement>('panel-grimoire'),
+    achievements: requireEl<HTMLElement>('panel-achievements'),
+  };
+
+  // Precompiled Sprite Banks for Crisp 64-bit Pixel Previews
   const previewSprites = new AdventurerSpriteBank();
   const previewCreatures = new CreatureSpriteBank();
   const previewAtlas = new StageSpriteAtlas();
   previewAtlas.precompileBiomes(LANDSCAPE_BIOMES);
 
-  // Default to Monster Siege (the main 360° roguelike creature campaign)
+  // Meta Progression & Hub State
+  let metaState: MetaSaveState = loadMetaState();
+  let activeTab: HubTabId = 'play';
   const siegeIndex = Math.max(
     0,
     LANDSCAPE_BIOMES.findIndex((b) => b.mode === 'creatures'),
   );
   let selectedBiomeIndex = siegeIndex;
   let selectedSkin: AdventurerSkin = 'master_wizard';
-  let storedBestTime = loadBestTime();
+  let dailyRunEnabled = false;
+  let activeRunIsDaily = false;
+  let activeRunDailyDateKey = '';
+
+  let storedBestTime = Math.max(loadBestTime(), metaState.bestTimeSec);
   let runBeatRecord = false;
+  let runRecorded = false;
+  let lastRunRecordResult: RunRecordResult | null = null;
   let lastRenderedPhase: GamePhase | null = null;
   let lastFireballKey = '';
   let lastHeartsKey = '';
+  let lastGoldKey = -1;
+  let lastComboKey = -1;
+  let lastBossKey = '';
+  let lastBoonKey = '';
+  let lastBoonOfferedMs = 0;
   let lastAccent = '';
+  let lastElementClass: FireballElement | null = null;
   let toastTimeout: number | null = null;
   let showPerf = true;
 
+  // Achievement Toast Queue
+  const achToastQueue: AchievementDefinition[] = [];
+  let achToastTimer: number | null = null;
+
+  const flushNextAchievementToast = (): void => {
+    if (achToastTimer !== null) return;
+    const next = achToastQueue.shift();
+    if (!next) return;
+
+    achToastIcon.textContent = next.icon;
+    achToastTitle.textContent = next.name;
+    achToastReward.textContent = `+${next.rewardGold}g`;
+    achievementToast.classList.remove('hidden');
+    achievementToast.style.animation = 'none';
+    void achievementToast.offsetWidth;
+    achievementToast.style.animation = '';
+
+    achToastTimer = window.setTimeout(() => {
+      achievementToast.classList.add('hidden');
+      achToastTimer = null;
+      flushNextAchievementToast();
+    }, 3450);
+  };
+
+  const enqueueAchievementToasts = (unlocked: readonly AchievementDefinition[]): void => {
+    for (const ach of unlocked) {
+      achToastQueue.push(ach);
+    }
+    flushNextAchievementToast();
+  };
+
   const config = createDefaultGameConfig();
 
-  const renderHearts = (hp: number, maxHp: number, hasShield: boolean): void => {
-    const key = `${hp}/${maxHp}/${hasShield ? 1 : 0}`;
+  const renderHearts = (
+    hp: number,
+    maxHp: number,
+    hasShield: boolean,
+    hasPhoenix: boolean,
+  ): void => {
+    const key = `${hp}/${maxHp}/${hasShield ? 1 : 0}/${hasPhoenix ? 1 : 0}`;
     if (key === lastHeartsKey) return;
     lastHeartsKey = key;
 
@@ -161,7 +381,41 @@ function bootstrap(): void {
       ward.textContent = 'AEGIS';
       hudHearts.appendChild(ward);
     }
-    hudHearts.setAttribute('aria-label', `${hp} of ${maxHp} hearts${hasShield ? ' plus Arcane Aegis shield' : ''}`);
+    if (hasPhoenix) {
+      const phoenix = document.createElement('span');
+      phoenix.className = 'ward-badge phoenix';
+      phoenix.textContent = 'PHOENIX';
+      hudHearts.appendChild(phoenix);
+    }
+    hudHearts.setAttribute(
+      'aria-label',
+      `${hp} of ${maxHp} hearts${hasShield ? ' plus Arcane Aegis shield' : ''}${hasPhoenix ? ' plus Phoenix Pact' : ''}`,
+    );
+  };
+
+  const renderBossHud = (boss: Readonly<BossState> | null, inRun: boolean): void => {
+    if (!boss || !inRun) {
+      if (lastBossKey !== '') {
+        lastBossKey = '';
+        bossHud.classList.add('hidden');
+      }
+      return;
+    }
+
+    const displayHp = Math.max(0, Math.ceil(boss.hp));
+    const key = `${boss.id}:${displayHp}/${boss.maxHp}:p${boss.phase}`;
+    if (key === lastBossKey) return;
+    lastBossKey = key;
+
+    const pct = Math.max(0, Math.min(100, (boss.hp / Math.max(1, boss.maxHp)) * 100));
+    bossHud.classList.remove('hidden');
+    bossHud.classList.toggle('boss-phase-2', boss.phase === 2);
+    bossHudName.textContent =
+      boss.phase === 2
+        ? `${boss.name.toUpperCase()} · ENRAGED`
+        : `${boss.name.toUpperCase()} · ${boss.title.toUpperCase()}`;
+    bossHpText.textContent = `HP ${displayHp} / ${boss.maxHp}`;
+    bossHpFill.style.width = `${pct.toFixed(1)}%`;
   };
 
   const renderFireballPips = (charges: number, maxCharges: number): void => {
@@ -170,7 +424,7 @@ function bootstrap(): void {
     lastFireballKey = key;
 
     fireballPips.innerHTML = '';
-    const visiblePips = Math.min(maxCharges, 7);
+    const visiblePips = Math.min(maxCharges, 8);
     for (let i = 0; i < visiblePips; i++) {
       const pip = document.createElement('span');
       pip.className = `fireball-pip${i >= charges ? ' spent' : ''}`;
@@ -200,20 +454,30 @@ function bootstrap(): void {
     }
     toastTimeout = window.setTimeout(() => {
       biomeToast.classList.add('hidden');
-    }, 2200);
+    }, 2400);
   };
 
-  const renderBoonCards = (options: readonly BoonDefinition[], activeBoons: readonly BoonId[]): void => {
+  const renderBoonCards = (
+    options: readonly BoonDefinition[],
+    activeBoons: readonly BoonId[],
+    rerollsLeft: number,
+  ): void => {
     const rankCounts = new Map<BoonId, number>();
     for (const id of activeBoons) {
       rankCounts.set(id, (rankCounts.get(id) ?? 0) + 1);
     }
 
+    btnBoonReroll.disabled = rerollsLeft <= 0;
+    btnBoonReroll.textContent =
+      rerollsLeft > 0 ? `🎲 Reroll (R) · ${rerollsLeft} left` : '🎲 No Rerolls Left';
+
     boonCardsContainer.innerHTML = '';
     options.forEach((boon, idx) => {
       const currentRank = rankCounts.get(boon.id) ?? 0;
-      const rankLabel =
-        boon.maxRank > 0
+      const isEvo = boon.isEvolution === true || boon.rarity === 'legendary';
+      const rankLabel = isEvo
+        ? 'LEGENDARY EVOLUTION'
+        : boon.maxRank > 0
           ? currentRank === 0
             ? `NEW · LV 1/${boon.maxRank}`
             : `LV ${currentRank} → LV ${currentRank + 1}/${boon.maxRank}`
@@ -221,16 +485,20 @@ function bootstrap(): void {
             ? 'WARD'
             : 'INSTANT';
 
+      const rarityClass = isEvo ? 'legendary' : boon.rarity;
+      const rarityLabel = getRarityLabel(boon);
+
       const card = document.createElement('button');
       card.type = 'button';
       card.id = `boon-choice-${idx}`;
-      card.className = 'boon-card';
+      card.className = `boon-card boon-rarity-${rarityClass}`;
       card.style.setProperty('--boon-accent', boon.accent);
       card.innerHTML = `
         <span class="boon-top">
           <span class="boon-tag">${boon.tag}</span>
           <kbd class="boon-key">${idx + 1}</kbd>
         </span>
+        <span class="boon-rarity-badge badge-${rarityClass}">${rarityLabel}</span>
         <strong class="boon-name">${boon.name}</strong>
         <span class="boon-rank">${rankLabel}</span>
         <span class="boon-desc">${boon.description}</span>
@@ -241,7 +509,6 @@ function bootstrap(): void {
       boonCardsContainer.appendChild(card);
     });
 
-    // Show accumulated upgrades so every selection feels like it stacks onto your build
     const stackedEntries = [...rankCounts.entries()].filter(([id]) => {
       const def = getBoonById(id);
       return def !== undefined && def.maxRank > 0;
@@ -256,7 +523,9 @@ function bootstrap(): void {
         stackedEntries
           .map(([id, rank]) => {
             const def = getBoonById(id)!;
-            return `<span class="build-chip" style="--chip-accent:${def.accent}">${def.name} <strong>LV ${rank}</strong></span>`;
+            const evoClass = def.isEvolution ? ' is-evo' : '';
+            const suffix = def.isEvolution ? '★ EVO' : `LV ${rank}`;
+            return `<span class="build-chip${evoClass}" style="--chip-accent:${def.accent}">${def.name} <strong>${suffix}</strong></span>`;
           })
           .join('');
     }
@@ -271,7 +540,15 @@ function bootstrap(): void {
   const handleEvent = (event: EngineEvent): void => {
     if (event.type === 'run_started') {
       runBeatRecord = false;
+      runRecorded = false;
+      lastRunRecordResult = null;
+      lastBoonKey = '';
+      lastGoldKey = -1;
+      lastComboKey = -1;
+      lastBossKey = '';
       activeBoonCounts = new Map();
+    } else if (event.type === 'boon_offered') {
+      lastBoonOfferedMs = performance.now();
     } else if (event.type === 'stage_changed') {
       const isSiege = event.biomeId === 'monster_siege';
       if (isSiege) {
@@ -290,6 +567,14 @@ function bootstrap(): void {
       if (next) {
         showBanner(`NEW REALM · ${next.difficultyLabel.toUpperCase()} · +2 FIREBALLS`, next.name);
       }
+    } else if (event.type === 'boss_spawned') {
+      showBanner(`WAVE ${event.waveNumber} SIEGE BOSS`, `${event.boss.name} · ${event.boss.title}`);
+    } else if (event.type === 'boss_slain') {
+      showBanner(`BOSS SLAIN · +${event.goldBonus}g`, event.name);
+    } else if (event.type === 'evolution_unlocked') {
+      showBanner('★ LEGENDARY EVOLUTION', event.boon.name);
+    } else if (event.type === 'phoenix_revive') {
+      showBanner('PHOENIX PACT', `REVIVED · +${event.hpRestored} HEARTS!`);
     } else if (event.type === 'player_damaged') {
       showBanner('HIT TAKEN', `${event.hp} / ${event.maxHp} HEARTS LEFT`);
     } else if (event.type === 'shield_broken') {
@@ -297,15 +582,86 @@ function bootstrap(): void {
     } else if (event.type === 'boon_picked') {
       const nextRank = (activeBoonCounts.get(event.boon.id) ?? 0) + 1;
       activeBoonCounts.set(event.boon.id, nextRank);
-      const rankSuffix = event.boon.maxRank > 0 ? ` · LV ${nextRank}` : '';
-      showBanner(`UPGRADE · ${event.boon.tag}`, `${event.boon.name}${rankSuffix}`);
+      if (!event.boon.isEvolution) {
+        const rankSuffix = event.boon.maxRank > 0 ? ` · LV ${nextRank}` : '';
+        showBanner(`UPGRADE · ${event.boon.tag}`, `${event.boon.name}${rankSuffix}`);
+      }
     } else if (event.type === 'player_hit') {
       if (event.elapsedSec > storedBestTime) {
         storedBestTime = event.elapsedSec;
         runBeatRecord = true;
         saveBestTime(storedBestTime);
       }
+
+      if (!runRecorded) {
+        runRecorded = true;
+        const snap = engine.getSnapshot();
+        const isMonsterSiege = snap.biome.mode === 'creatures';
+        const result = recordRunResults(metaState, {
+          elapsedSec: Math.max(event.elapsedSec, snap.elapsedSec),
+          waveReached: isMonsterSiege ? snap.waveNumber : snap.stageIndex + 1,
+          kills: snap.kills,
+          goldEarned: snap.goldEarned,
+          maxCombo: snap.maxCombo,
+          bossesSlain: snap.bossesSlain,
+          evolutionsCount: snap.evolutionsUnlocked.length,
+          speciesSlain: snap.speciesSlainThisRun,
+          isDailyRun: activeRunIsDaily && isMonsterSiege,
+          dailyDateKey: activeRunIsDaily ? activeRunDailyDateKey : undefined,
+          ascensionLevel: snap.ascensionLevel,
+          isMonsterSiege,
+        });
+        metaState = result.state;
+        lastRunRecordResult = result;
+        saveMetaState(metaState);
+        syncMetaToEngine();
+        refreshAllHubViews();
+
+        if (result.newlyUnlockedAchievements.length > 0) {
+          enqueueAchievementToasts(result.newlyUnlockedAchievements);
+        }
+      }
     }
+  };
+
+  const renderGameOverUnlocks = (result: RunRecordResult | null): void => {
+    if (!result) {
+      gameoverUnlocks.classList.add('hidden');
+      gameoverUnlocks.innerHTML = '';
+      return;
+    }
+
+    const chips: string[] = [];
+    if (result.unlockedNewAscension) {
+      chips.push(
+        `<span class="unlock-chip asc-chip">🔥 ASCENSION ${metaState.maxAscensionUnlocked} UNLOCKED!</span>`,
+      );
+    }
+    for (const ach of result.newlyUnlockedAchievements) {
+      chips.push(
+        `<span class="unlock-chip">${ach.icon} <strong>${ach.name}</strong> (+${ach.rewardGold}g)</span>`,
+      );
+    }
+    for (const kind of result.newBestiarySpecies) {
+      const entry = getBestiaryEntry(kind);
+      if (entry) {
+        chips.push(
+          `<span class="unlock-chip bestiary-chip">📖 Discovered: ${entry.name}</span>`,
+        );
+      }
+    }
+
+    if (chips.length === 0) {
+      gameoverUnlocks.classList.add('hidden');
+      gameoverUnlocks.innerHTML = '';
+      return;
+    }
+
+    gameoverUnlocks.classList.remove('hidden');
+    gameoverUnlocks.innerHTML = `
+      <span class="unlocks-title">NEW UNLOCKS &amp; MILESTONES</span>
+      <div class="unlocks-list">${chips.join('')}</div>
+    `;
   };
 
   const handleSnapshot = (snapshot: SimulationSnapshot, perf: PerformanceMetrics): void => {
@@ -319,31 +675,81 @@ function bootstrap(): void {
       perfText.textContent = `${perf.fps} FPS · ${perf.avgFrameWorkMs.toFixed(1)}ms (p95 ${perf.p95FrameWorkMs.toFixed(1)}ms) · Cap ${perf.capacityFps} · ${perf.activeObstacles} obs`;
     }
 
+    const inRun =
+      snapshot.phase === 'playing' || snapshot.phase === 'paused' || snapshot.phase === 'boon';
     const isCreatureMode = snapshot.biome.mode === 'creatures';
+
     hudTimer.textContent = formatTime(snapshot.elapsedSec);
     hudBestTime.textContent = formatTime(Math.max(storedBestTime, snapshot.bestTimeSec));
     hudBiomeName.textContent = snapshot.biome.name;
     hudTierLabel.textContent = isCreatureMode
-      ? `Tier ${snapshot.siegeTier} · ${getSiegeTierTitle(snapshot.siegeTier)}`
+      ? `Tier ${snapshot.siegeTier} · ${getSiegeTierTitle(snapshot.siegeTier)}${snapshot.ascensionLevel > 0 ? ` · ASC ${snapshot.ascensionLevel}` : ''}`
       : `Minigame · ${snapshot.biome.difficultyLabel} T${snapshot.mazeTier}`;
     hudStageLabel.textContent = isCreatureMode
       ? `Wave ${snapshot.waveNumber} · ${snapshot.stage.name}`
       : `Stage ${snapshot.stageIndex + 1}/${snapshot.biome.stages.length} · ${snapshot.stage.name}`;
-    hudKills.textContent = isCreatureMode ? `SLAIN ${snapshot.kills}` : `CLEARED ${snapshot.wallsCleared}`;
+    hudKills.textContent = isCreatureMode
+      ? `SLAIN ${snapshot.kills}`
+      : `CLEARED ${snapshot.wallsCleared}`;
     hudBiomeProgress.style.width = `${Math.round(snapshot.stageProgress * 100)}%`;
 
-    renderHearts(snapshot.player.hp, snapshot.player.maxHp, snapshot.abilities.hasAegisShield);
+    // Gold & Kill Combo HUD Pills
+    if (snapshot.goldEarned !== lastGoldKey) {
+      lastGoldKey = snapshot.goldEarned;
+      hudGold.textContent = `🪙 ${snapshot.goldEarned}g`;
+    }
 
+    if (snapshot.comboCount !== lastComboKey) {
+      const increased = snapshot.comboCount > lastComboKey;
+      lastComboKey = snapshot.comboCount;
+      if (snapshot.comboCount >= 2) {
+        hudCombo.classList.remove('hidden');
+        hudCombo.classList.toggle('combo-hot', snapshot.comboCount >= 15);
+        hudCombo.textContent = `COMBO x${snapshot.comboCount}!`;
+        if (increased) {
+          hudCombo.style.animation = 'none';
+          void hudCombo.offsetWidth;
+          hudCombo.style.animation = '';
+        }
+      } else {
+        hudCombo.classList.add('hidden');
+      }
+    }
+
+    renderHearts(
+      snapshot.player.hp,
+      snapshot.player.maxHp,
+      snapshot.abilities.hasAegisShield,
+      snapshot.abilities.hasPhoenixPact,
+    );
+    renderBossHud(snapshot.boss, inRun);
+
+    const heroDef = getHeroClass(snapshot.player.skin);
+    if (heroDef.element !== lastElementClass) {
+      lastElementClass = heroDef.element;
+      for (const cls of ALL_ELEMENT_CLASSES) {
+        hudAbilities.classList.remove(cls);
+      }
+      hudAbilities.classList.add(`el-${heroDef.element}`);
+    }
     hudAbilities.classList.toggle('witchfire', snapshot.player.skin === 'elder_witch');
+
     renderFireballPips(snapshot.abilities.fireballCharges, snapshot.abilities.maxFireballCharges);
     syncCooldownBtn(btnFrostNova, frostStatus, snapshot.abilities.frostNovaCd);
     syncCooldownBtn(btnDash, dashStatus, snapshot.abilities.dashCd);
     syncCooldownBtn(btnLightning, lightningStatus, snapshot.abilities.lightningCd);
 
+    // Live-refresh boon cards whenever pendingBoons or rerollsLeft changes during boon draft
+    if (snapshot.phase === 'boon') {
+      const boonKey = `${snapshot.pendingBoons.map((b) => b.id).join(',')}|${snapshot.rerollsLeft}|${snapshot.activeBoons.length}`;
+      if (boonKey !== lastBoonKey) {
+        lastBoonKey = boonKey;
+        renderBoonCards(snapshot.pendingBoons, snapshot.activeBoons, snapshot.rerollsLeft);
+      }
+    }
+
     if (snapshot.phase !== lastRenderedPhase) {
       lastRenderedPhase = snapshot.phase;
-      const inRun =
-        snapshot.phase === 'playing' || snapshot.phase === 'paused' || snapshot.phase === 'boon';
 
       hud.classList.toggle('hidden', !inRun);
       hudAbilities.classList.toggle('hidden', !inRun);
@@ -355,8 +761,13 @@ function bootstrap(): void {
       const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
       touchHint.classList.toggle('hidden', !(isTouch && snapshot.phase === 'playing'));
 
+      if (snapshot.phase === 'title') {
+        refreshAllHubViews();
+      }
+
       if (snapshot.phase === 'boon') {
-        renderBoonCards(snapshot.pendingBoons, snapshot.activeBoons);
+        lastBoonKey = `${snapshot.pendingBoons.map((b) => b.id).join(',')}|${snapshot.rerollsLeft}|${snapshot.activeBoons.length}`;
+        renderBoonCards(snapshot.pendingBoons, snapshot.activeBoons, snapshot.rerollsLeft);
       }
 
       if (snapshot.phase === 'paused') {
@@ -367,8 +778,9 @@ function bootstrap(): void {
 
       if (snapshot.phase === 'gameover') {
         gameoverRecord.classList.toggle('hidden', !runBeatRecord);
+        const dailyBadge = activeRunIsDaily && isCreatureMode ? ' · DAILY' : '';
         gameoverBiome.textContent = isCreatureMode
-          ? `Wave ${snapshot.waveNumber} · ${getSiegeTierTitle(snapshot.siegeTier)} · ${snapshot.stage.name}`
+          ? `Wave ${snapshot.waveNumber} · ${getSiegeTierTitle(snapshot.siegeTier)} · ${snapshot.stage.name}${dailyBadge}`
           : `${snapshot.biome.name} · ${snapshot.stage.name}`;
         statTime.textContent = `${formatTime(snapshot.elapsedSec)}s`;
         statBest.textContent = `${formatTime(Math.max(storedBestTime, snapshot.bestTimeSec))}s`;
@@ -378,6 +790,10 @@ function bootstrap(): void {
           : `${snapshot.stageIndex + 1} / ${snapshot.biome.stages.length}`;
         statWallsLabel.textContent = isCreatureMode ? 'Monsters Slain' : 'Walls Cleared';
         statWalls.textContent = String(isCreatureMode ? snapshot.kills : snapshot.wallsCleared);
+        statGold.textContent = `+${snapshot.goldEarned}g`;
+        statCombo.textContent = `x${snapshot.maxCombo}`;
+        statBosses.textContent = String(snapshot.bossesSlain);
+        renderGameOverUnlocks(lastRunRecordResult);
       }
     }
   };
@@ -387,54 +803,188 @@ function bootstrap(): void {
     onEvent: handleEvent,
   });
 
-  engine.setBestTime(storedBestTime);
-  engine.setAdventurerSkin(selectedSkin);
-  engine.setStartBiome(selectedBiomeIndex, false);
+  const syncMetaToEngine = (): void => {
+    engine.setMetaModifiers(computeMetaRunModifiers(metaState));
+  };
+
+  const commitMetaState = (nextState: MetaSaveState, checkAchievements: boolean): void => {
+    if (checkAchievements) {
+      const evaluated = evaluateAchievements(nextState);
+      metaState = evaluated.state;
+      if (evaluated.newlyUnlockedAchievements.length > 0) {
+        enqueueAchievementToasts(evaluated.newlyUnlockedAchievements);
+      }
+    } else {
+      metaState = nextState;
+    }
+    saveMetaState(metaState);
+    syncMetaToEngine();
+    refreshAllHubViews();
+  };
+
+  const setActiveTab = (tab: HubTabId): void => {
+    activeTab = tab;
+    (Object.keys(tabButtons) as HubTabId[]).forEach((key) => {
+      const isSelected = key === tab;
+      tabButtons[key].classList.toggle('active', isSelected);
+      tabButtons[key].setAttribute('aria-selected', String(isSelected));
+      tabPanels[key].classList.toggle('hidden', !isSelected);
+    });
+  };
+
+  (Object.keys(tabButtons) as HubTabId[]).forEach((key) => {
+    tabButtons[key].addEventListener('click', () => setActiveTab(key));
+  });
 
   const syncPlayButtonText = (): void => {
     const selected = LANDSCAPE_BIOMES[selectedBiomeIndex];
     if (!selected) return;
-    btnPlay.textContent =
-      selected.mode === 'creatures' ? 'Play Monster Siege' : `Play ${selected.name}`;
+    if (selected.mode === 'creatures') {
+      btnPlay.textContent = dailyRunEnabled
+        ? 'Play Daily Siege'
+        : metaState.selectedAscension > 0
+          ? `Play Siege · ASC ${metaState.selectedAscension}`
+          : 'Play Monster Siege';
+    } else {
+      btnPlay.textContent = `Play ${selected.name}`;
+    }
+  };
+
+  const renderHubBadges = (): void => {
+    hubGoldAmount.textContent = `${metaState.gold}g`;
+    hubAscBadge.textContent = `ASC ${metaState.selectedAscension}`;
+
+    const discoveredCount = getDiscoveredSpeciesCount(metaState);
+    tabBestiaryCount.textContent = `${discoveredCount}/${BESTIARY_ENTRIES.length}`;
+    tabAchCount.textContent = `${metaState.unlockedAchievements.length}/${ACHIEVEMENTS.length}`;
+
+    const canAffordAnyUpgrade = ARMORY_UPGRADES.some((u) => {
+      const nextCost = getArmoryNextCost(metaState, u.id);
+      return nextCost !== null && metaState.gold >= nextCost;
+    });
+    tabArmoryDot.classList.toggle('hidden', !canAffordAnyUpgrade);
   };
 
   const renderSkinButtons = (): void => {
-    skinButtonsContainer.innerHTML = '';
-    for (const option of SKIN_OPTIONS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.id = `skin-option-${option.id}`;
-      btn.className = `skin-option${option.id === selectedSkin ? ' selected' : ''}`;
-
-      const thumb = document.createElement('img');
-      thumb.className = 'skin-preview';
-      thumb.alt = option.label;
-      thumb.src = previewSprites.getFrame('run0', option.id).toDataURL();
-
-      const body = document.createElement('span');
-      body.className = 'skin-option-body';
-
-      const label = document.createElement('span');
-      label.className = 'skin-option-name';
-      label.textContent = option.label;
-
-      const meta = document.createElement('span');
-      meta.className = `skin-option-meta ${option.id === 'elder_witch' ? 'green-fire' : 'red-fire'}`;
-      meta.textContent = option.meta;
-
-      body.appendChild(label);
-      body.appendChild(meta);
-      btn.appendChild(thumb);
-      btn.appendChild(body);
-
-      btn.addEventListener('click', () => {
-        selectedSkin = option.id;
-        engine.setAdventurerSkin(selectedSkin);
-        renderSkinButtons();
-      });
-
-      skinButtonsContainer.appendChild(btn);
+    const unlockedSet = new Set<AdventurerSkin>(metaState.unlockedHeroes);
+    if (!unlockedSet.has(selectedSkin)) {
+      selectedSkin = 'master_wizard';
+      engine.setAdventurerSkin(selectedSkin);
     }
+
+    heroUnlockSummary.textContent = `${metaState.unlockedHeroes.length} / ${HERO_CLASSES.length} UNLOCKED`;
+    skinButtonsContainer.innerHTML = '';
+
+    for (const hero of HERO_CLASSES) {
+      const isUnlocked = unlockedSet.has(hero.id);
+      const isSelected = isUnlocked && hero.id === selectedSkin;
+      const canAfford = metaState.gold >= hero.unlockCostGold;
+
+      const card = document.createElement('div');
+      card.id = `skin-option-${hero.id}`;
+      card.className = `hero-card${isSelected ? ' selected' : ''}${!isUnlocked ? ' locked' : ''}`;
+      card.style.setProperty('--hero-accent', hero.accent);
+
+      const top = document.createElement('div');
+      top.className = 'hero-card-top';
+
+      const spriteFrame = document.createElement('div');
+      spriteFrame.className = 'hero-sprite-frame';
+      const spriteCanvas = createPixelPreviewCanvas(
+        previewSprites.getFrame('run0', hero.id),
+        64,
+        'hero-sprite-canvas',
+        hero.name,
+      );
+      spriteFrame.appendChild(spriteCanvas);
+
+      const ident = document.createElement('div');
+      ident.className = 'hero-card-ident';
+      ident.innerHTML = `
+        <span class="hero-name">${hero.name}</span>
+        <span class="hero-role">${hero.title}</span>
+        <span class="hero-mini-stats">
+          <span>♥ ${hero.baseMaxHp}</span>
+          <span>🔥 ${hero.baseMaxFireballs}</span>
+          <span>✦ ${Math.round(hero.critChance * 100)}%</span>
+        </span>
+      `;
+
+      top.appendChild(spriteFrame);
+      top.appendChild(ident);
+
+      const passive = document.createElement('p');
+      passive.className = 'hero-passive';
+      passive.title = `${hero.passiveName}: ${hero.passiveDesc}`;
+      passive.innerHTML = `<strong>${hero.passiveName}:</strong> ${hero.passiveDesc}`;
+
+      const actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = 'hero-action-btn';
+
+      if (isUnlocked) {
+        actionBtn.textContent = isSelected ? '✓ SELECTED' : 'SELECT';
+        actionBtn.classList.toggle('is-selected', isSelected);
+        const selectHero = (): void => {
+          selectedSkin = hero.id;
+          engine.setAdventurerSkin(selectedSkin);
+          renderSkinButtons();
+        };
+        actionBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectHero();
+        });
+        card.addEventListener('click', selectHero);
+      } else {
+        actionBtn.textContent = `UNLOCK · ${hero.unlockCostGold}g`;
+        actionBtn.classList.toggle('can-unlock', canAfford);
+        actionBtn.disabled = !canAfford;
+        actionBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const res = unlockHeroClass(metaState, hero.id, hero.unlockCostGold);
+          if (res.ok) {
+            selectedSkin = hero.id;
+            engine.setAdventurerSkin(selectedSkin);
+            commitMetaState(res.state, true);
+          }
+        });
+      }
+
+      card.appendChild(top);
+      card.appendChild(passive);
+      card.appendChild(actionBtn);
+      skinButtonsContainer.appendChild(card);
+    }
+  };
+
+  const renderAscensionAndDaily = (): void => {
+    const level = metaState.selectedAscension;
+    const maxUnlocked = metaState.maxAscensionUnlocked;
+    const goldPct = level * 15;
+
+    ascLevelDisplay.textContent = maxUnlocked > 0 ? `ASC ${level}/${maxUnlocked}` : 'ASC 0';
+    ascGoldBonus.textContent = `+${goldPct}% GOLD`;
+    btnAscDec.disabled = level <= 0;
+    btnAscInc.disabled = level >= maxUnlocked;
+
+    const unlockHint =
+      maxUnlocked < MAX_ASCENSION_LEVEL
+        ? ` Slay a Wave 5+ Boss at ASC ${maxUnlocked} to unlock ASC ${maxUnlocked + 1}.`
+        : ' Maximum Citadel Ascension unlocked!';
+    const fullAscDesc = `${getAscensionDescription(level)}${unlockHint}`;
+    ascDesc.textContent = fullAscDesc;
+    ascDesc.title = fullAscDesc;
+
+    const daily = getDailyChallengeSeed();
+    dailySeedLabel.textContent = `DAILY ${daily.dateKey} · #${daily.seed}`;
+    btnDailyRun.classList.toggle('active', dailyRunEnabled);
+    btnDailyRun.setAttribute('aria-pressed', String(dailyRunEnabled));
+    dailyStatePill.textContent = dailyRunEnabled ? 'ACTIVE' : 'OFF';
+
+    const todayRec = metaState.dailyRecords[daily.dateKey];
+    dailyBestLabel.textContent = todayRec
+      ? `Today's Best: Wave ${todayRec.bestWave} · ${formatTime(todayRec.bestTimeSec)}s · ${todayRec.bestKills} Slain`
+      : 'Deterministic daily siege seed · +80g Milestone';
   };
 
   const renderBiomeButtons = (): void => {
@@ -451,7 +1001,7 @@ function bootstrap(): void {
       btn.style.setProperty('--option-accent', isSiege ? '#ff8a36' : firstStage.palette.uiAccent);
 
       const propSprite = isSiege
-        ? previewCreatures.getFrame('dragon', 0)
+        ? previewCreatures.getFrame('boss_goblin_king', 0)
         : previewAtlas.getStageSprites(firstStage).wallProps[0];
       const thumb = document.createElement('img');
       thumb.className = 'biome-thumb';
@@ -463,7 +1013,7 @@ function bootstrap(): void {
       const body = document.createElement('span');
       body.className = 'biome-option-body';
       const metaText = isSiege
-        ? `Goblins → Skeletons → Orcs → Dark Knights → Crimson Dragons`
+        ? '12 Monsters · 4 Siege Bosses (Wave 5, 10, 15, 20) · 26 Boons & Evolutions'
         : `${biome.difficultyLabel} · ${biome.stages.length} Stages`;
       body.innerHTML = `
         <span class="biome-option-name">${biome.name}</span>
@@ -475,9 +1025,13 @@ function bootstrap(): void {
 
       btn.addEventListener('click', () => {
         selectedBiomeIndex = idx;
+        if (!isSiege) {
+          dailyRunEnabled = false;
+        }
         const endless = isSiege ? false : toggleEndless.checked;
         engine.setStartBiome(selectedBiomeIndex, endless);
         renderBiomeButtons();
+        renderAscensionAndDaily();
         syncPlayButtonText();
       });
 
@@ -489,13 +1043,220 @@ function bootstrap(): void {
     });
   };
 
-  renderSkinButtons();
-  renderBiomeButtons();
-  syncPlayButtonText();
+  const renderArmory = (): void => {
+    const totalRanks = getTotalArmoryRanks(metaState);
+    armoryTotalRanks.textContent = `${totalRanks} RANK${totalRanks === 1 ? '' : 'S'}`;
+    btnArmoryRefund.disabled = totalRanks === 0;
+
+    armoryGrid.innerHTML = '';
+    for (const upgrade of ARMORY_UPGRADES) {
+      const rank = metaState.armoryRanks[upgrade.id] ?? 0;
+      const nextCost = getArmoryNextCost(metaState, upgrade.id);
+      const isMaxed = nextCost === null;
+      const canAfford = !isMaxed && metaState.gold >= nextCost;
+
+      const card = document.createElement('div');
+      card.className = `armory-card${isMaxed ? ' maxed' : ''}`;
+      card.style.setProperty('--upgrade-accent', upgrade.accent);
+
+      const pipsHtml = Array.from({ length: upgrade.maxRank }, (_, i) => {
+        return `<span class="rank-pip${i < rank ? ' filled' : ''}"></span>`;
+      }).join('');
+
+      card.innerHTML = `
+        <div class="armory-top">
+          <strong class="armory-name">${upgrade.name}</strong>
+          <span class="armory-rank-text mono">${rank} / ${upgrade.maxRank}</span>
+        </div>
+        <p class="armory-desc">${upgrade.description}</p>
+        <div class="armory-bottom">
+          <div class="rank-pips" aria-label="Rank ${rank} of ${upgrade.maxRank}">${pipsHtml}</div>
+        </div>
+      `;
+
+      const bottom = card.querySelector('.armory-bottom')!;
+      const buyBtn = document.createElement('button');
+      buyBtn.type = 'button';
+      buyBtn.id = `btn-buy-${upgrade.id}`;
+      buyBtn.className = `btn-buy-upgrade${isMaxed ? ' is-maxed' : canAfford ? ' can-afford' : ''}`;
+      buyBtn.textContent = isMaxed ? 'MAXED' : `BUY · ${nextCost}g`;
+      buyBtn.disabled = isMaxed || !canAfford;
+
+      if (!isMaxed) {
+        buyBtn.addEventListener('click', () => {
+          const res = buyArmoryUpgrade(metaState, upgrade.id);
+          if (res.ok) {
+            commitMetaState(res.state, true);
+          }
+        });
+      }
+
+      bottom.appendChild(buyBtn);
+      armoryGrid.appendChild(card);
+    }
+  };
+
+  const renderBestiary = (): void => {
+    const discovered = getDiscoveredSpeciesCount(metaState);
+    bestiaryProgress.textContent = `${discovered} / ${BESTIARY_ENTRIES.length} DISCOVERED · ${metaState.totalKills} SLAIN`;
+    bestiaryGrid.innerHTML = '';
+
+    for (const entry of BESTIARY_ENTRIES) {
+      const slainCount = metaState.bestiaryKills[entry.kind] ?? 0;
+      const isDiscovered = slainCount > 0;
+
+      const card = document.createElement('div');
+      card.className = `bestiary-card${entry.isBoss ? ' bestiary-boss' : ''}${!isDiscovered ? ' undiscovered' : ''}`;
+
+      const portraitWrap = document.createElement('div');
+      portraitWrap.className = 'bestiary-portrait-wrap';
+      const portraitCanvas = createPixelPreviewCanvas(
+        previewCreatures.getFrame(entry.kind, 0),
+        64,
+        'bestiary-canvas',
+        isDiscovered ? entry.name : 'Undiscovered Monster',
+      );
+      portraitWrap.appendChild(portraitCanvas);
+
+      const body = document.createElement('div');
+      body.className = 'bestiary-body';
+      body.innerHTML = `
+        <div class="bestiary-head">
+          <strong class="bestiary-name">${isDiscovered ? entry.name : '???'}</strong>
+          <span class="bestiary-slain${isDiscovered ? '' : ' is-undiscovered'}">${
+            isDiscovered ? `SLAIN ${slainCount}` : 'UNDISCOVERED'
+          }</span>
+        </div>
+        <div class="bestiary-tags">
+          <span class="role-badge role-${entry.role}">${entry.role}</span>
+          <span class="bestiary-tier">${entry.tierLabel}</span>
+        </div>
+        <p class="bestiary-note">${
+          isDiscovered
+            ? entry.abilityNote
+            : `Encounter & slay in ${entry.tierLabel} to reveal combat lore.`
+        }</p>
+      `;
+
+      card.appendChild(portraitWrap);
+      card.appendChild(body);
+      bestiaryGrid.appendChild(card);
+    }
+  };
+
+  const renderGrimoire = (): void => {
+    grimoireEvolutions.innerHTML = '';
+    for (const evo of getEvolutionBoons()) {
+      const card = document.createElement('div');
+      card.className = 'evo-guide-card';
+      card.style.setProperty('--evo-accent', evo.accent);
+
+      const reqHtml = (evo.requires ?? [])
+        .map((req) => {
+          const def = getBoonById(req.id);
+          return `<span class="evo-req-chip">${def?.name ?? req.id} LV ${req.minRank}+</span>`;
+        })
+        .join('');
+
+      card.innerHTML = `
+        <div class="evo-guide-head">
+          <strong class="evo-guide-name">${evo.name}</strong>
+          <span class="evo-guide-badge">★ EVOLUTION</span>
+        </div>
+        <p class="evo-guide-desc">${evo.description}</p>
+        <div class="evo-reqs">${reqHtml}</div>
+      `;
+      grimoireEvolutions.appendChild(card);
+    }
+  };
+
+  const renderAchievements = (): void => {
+    const unlockedSet = new Set<AchievementId>(metaState.unlockedAchievements);
+
+    lifeRuns.textContent = String(metaState.totalRuns);
+    lifeKills.textContent = String(metaState.totalKills);
+    lifeWave.textContent = metaState.bestWave > 0 ? `Wave ${metaState.bestWave}` : '—';
+    lifeBosses.textContent = String(metaState.totalBossesSlain);
+    lifeAchCount.textContent = `${unlockedSet.size} / ${ACHIEVEMENTS.length}`;
+
+    achievementsGrid.innerHTML = '';
+    for (const ach of ACHIEVEMENTS) {
+      const unlocked = unlockedSet.has(ach.id);
+      const card = document.createElement('div');
+      card.className = `ach-card${unlocked ? ' unlocked' : ''}`;
+      card.innerHTML = `
+        <span class="ach-icon" aria-hidden="true">${ach.icon}</span>
+        <div class="ach-body">
+          <div class="ach-head">
+            <strong class="ach-name">${ach.name}</strong>
+            <span class="ach-gold">+${ach.rewardGold}g</span>
+          </div>
+          <p class="ach-desc">${ach.description}</p>
+          <span class="ach-status">${unlocked ? '✓ UNLOCKED' : getAchievementProgressText(ach.id, metaState)}</span>
+        </div>
+      `;
+      achievementsGrid.appendChild(card);
+    }
+  };
+
+  const refreshAllHubViews = (): void => {
+    renderHubBadges();
+    renderSkinButtons();
+    renderAscensionAndDaily();
+    renderBiomeButtons();
+    renderArmory();
+    renderBestiary();
+    renderAchievements();
+    syncPlayButtonText();
+  };
+
+  // Initial Engine Setup
+  engine.setBestTime(storedBestTime);
+  engine.setAdventurerSkin(selectedSkin);
+  engine.setStartBiome(selectedBiomeIndex, false);
+  syncMetaToEngine();
+  renderGrimoire();
+  refreshAllHubViews();
+  setActiveTab(activeTab);
+
+  // Hub Controls & Listeners
+  btnAscDec.addEventListener('click', () => {
+    const next = setSelectedAscension(metaState, metaState.selectedAscension - 1);
+    if (next !== metaState) {
+      commitMetaState(next, false);
+    }
+  });
+
+  btnAscInc.addEventListener('click', () => {
+    const next = setSelectedAscension(metaState, metaState.selectedAscension + 1);
+    if (next !== metaState) {
+      commitMetaState(next, false);
+    }
+  });
+
+  btnDailyRun.addEventListener('click', () => {
+    dailyRunEnabled = !dailyRunEnabled;
+    if (dailyRunEnabled) {
+      selectedBiomeIndex = siegeIndex;
+      engine.setStartBiome(selectedBiomeIndex, false);
+    }
+    renderBiomeButtons();
+    renderAscensionAndDaily();
+    syncPlayButtonText();
+  });
+
+  btnArmoryRefund.addEventListener('click', () => {
+    if (getTotalArmoryRanks(metaState) === 0) return;
+    const refunded = refundAllArmoryUpgrades(metaState);
+    commitMetaState(refunded, false);
+  });
 
   toggleEndless.addEventListener('change', () => {
     const selected = LANDSCAPE_BIOMES[selectedBiomeIndex];
-    engine.setStartBiome(selectedBiomeIndex, selected?.mode === 'creatures' ? false : toggleEndless.checked);
+    engine.setStartBiome(
+      selectedBiomeIndex,
+      selected?.mode === 'creatures' ? false : toggleEndless.checked,
+    );
   });
 
   const syncAiLabel = (): void => {
@@ -505,13 +1266,29 @@ function bootstrap(): void {
     btnAi.setAttribute('aria-pressed', String(active));
   };
 
-  const launchCurrentSelection = (autopilot: boolean): void => {
+  const startConfiguredRun = (useDaily: boolean): void => {
+    syncMetaToEngine();
     const selected = LANDSCAPE_BIOMES[selectedBiomeIndex];
+    const isSiege = selected?.mode === 'creatures';
+    engine.setStartBiome(selectedBiomeIndex, isSiege ? false : toggleEndless.checked);
+    engine.setAdventurerSkin(selectedSkin);
+
+    if (useDaily && isSiege) {
+      const daily = getDailyChallengeSeed();
+      activeRunIsDaily = true;
+      activeRunDailyDateKey = daily.dateKey;
+      engine.startRun(daily.seed);
+    } else {
+      activeRunIsDaily = false;
+      activeRunDailyDateKey = '';
+      engine.startRun();
+    }
+  };
+
+  const launchCurrentSelection = (autopilot: boolean): void => {
     engine.setAutopilot(autopilot);
     syncAiLabel();
-    engine.setStartBiome(selectedBiomeIndex, selected?.mode === 'creatures' ? false : toggleEndless.checked);
-    engine.setAdventurerSkin(selectedSkin);
-    engine.startRun();
+    startConfiguredRun(dailyRunEnabled);
   };
 
   btnPlay.addEventListener('click', () => launchCurrentSelection(false));
@@ -522,9 +1299,18 @@ function bootstrap(): void {
     syncAiLabel();
   });
 
-  btnRetry.addEventListener('click', () => engine.startRun());
+  btnBoonReroll.addEventListener('click', () => {
+    const rerolled = engine.rerollBoons();
+    if (rerolled) {
+      const snap = engine.getSnapshot();
+      lastBoonKey = `${snap.pendingBoons.map((b) => b.id).join(',')}|${snap.rerollsLeft}|${snap.activeBoons.length}`;
+      renderBoonCards(snap.pendingBoons, snap.activeBoons, snap.rerollsLeft);
+    }
+  });
+
+  btnRetry.addEventListener('click', () => startConfiguredRun(activeRunIsDaily));
   btnResume.addEventListener('click', () => engine.resume());
-  btnRestartPause.addEventListener('click', () => engine.startRun());
+  btnRestartPause.addEventListener('click', () => startConfiguredRun(activeRunIsDaily));
   btnMenuPause.addEventListener('click', () => engine.returnToTitle());
   btnMenuGameOver.addEventListener('click', () => engine.returnToTitle());
   btnPause.addEventListener('click', () => engine.togglePause());
@@ -544,14 +1330,25 @@ function bootstrap(): void {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (!e.repeat && e.code === 'KeyM') {
+    if (e.repeat) return;
+    if (e.code === 'KeyM') {
       queueMicrotask(syncMuteLabel);
-    } else if (!e.repeat && e.code === 'KeyB') {
+    } else if (e.code === 'KeyB') {
       engine.toggleAutopilot();
       syncAiLabel();
-    } else if (!e.repeat && e.code === 'KeyF') {
+    } else if (e.code === 'KeyF') {
       showPerf = !showPerf;
       perfPill.classList.toggle('hidden', !showPerf);
+    } else if (e.code === 'KeyR' && lastRenderedPhase === 'boon') {
+      // Avoid double-reroll if GE1Engine's InputController already handled KeyR synchronously
+      if (performance.now() - lastBoonOfferedMs > 16) {
+        const rerolled = engine.rerollBoons();
+        if (rerolled) {
+          const snap = engine.getSnapshot();
+          lastBoonKey = `${snap.pendingBoons.map((b) => b.id).join(',')}|${snap.rerollsLeft}|${snap.activeBoons.length}`;
+          renderBoonCards(snap.pendingBoons, snap.activeBoons, snap.rerollsLeft);
+        }
+      }
     }
   });
 
