@@ -1,6 +1,7 @@
 import type {
   AbilityState,
   AdventurerSkin,
+  AlliedMinion,
   ArenaPickup,
   ArenaPickupKind,
   BiomeDefinition,
@@ -19,14 +20,20 @@ import type {
   FloatingText,
   FrostNovaWave,
   GamePhase,
+  HazardZone,
+  HazardZoneKind,
   InputState,
   LightningBolt,
   MazeTier,
+  MeleeSlash,
+  MeleeSlashStyle,
   MetaRunModifiers,
   OrbitingOrb,
   PlayerState,
   RadialDivider,
   SimulationSnapshot,
+  SkyBeam,
+  SkyBeamKind,
   StageDefinition,
   WallExplosion,
   WallSegment,
@@ -58,6 +65,8 @@ const MAX_HP_CAP = 6;
 const MAX_FIREBALL_CAP = 12;
 const MAX_FLOATING_TEXTS = 24;
 const MAX_PICKUPS = 28;
+const MAX_HAZARD_ZONES = 8;
+const MAX_ALLIED_MINIONS = 6;
 const COMBO_WINDOW_SEC = 3.5;
 const POISON_DURATION_SEC = 3.0;
 const POISON_TICK_INTERVAL_SEC = 1.2;
@@ -185,6 +194,9 @@ export class GameSimulation {
   private lightningCd = 0;
   private lightningMaxCd = LIGHTNING_BASE_CD;
   private frostSlowSec = 0;
+  private whirlwindSec = 0;
+  private whirlwindTickSec = 0;
+  private slashFlipToggle = false;
   private hasAegisShield = false;
   private hasPhoenixPact = false;
   private phoenixReviveUsed = false;
@@ -248,6 +260,8 @@ export class GameSimulation {
     lightningCd: 0,
     lightningMaxCd: LIGHTNING_BASE_CD,
     frostSlowSec: 0,
+    whirlwindSec: 0,
+    activeMinions: 0,
     killStreakForCharge: 0,
     hasAegisShield: false,
     hasPhoenixPact: false,
@@ -262,6 +276,10 @@ export class GameSimulation {
   private frostWaves: FrostNovaWave[] = [];
   private lightningBolts: LightningBolt[] = [];
   private dashGhosts: DashAfterimage[] = [];
+  private meleeSlashes: MeleeSlash[] = [];
+  private hazardZones: HazardZone[] = [];
+  private alliedMinions: AlliedMinion[] = [];
+  private skyBeams: SkyBeam[] = [];
   private pickups: ArenaPickup[] = [];
   private floatingTexts: FloatingText[] = [];
   private orbitingOrbs: OrbitingOrb[] = [];
@@ -346,6 +364,10 @@ export class GameSimulation {
       frostWaves: this.frostWaves,
       lightningBolts: this.lightningBolts,
       dashGhosts: this.dashGhosts,
+      meleeSlashes: this.meleeSlashes,
+      hazardZones: this.hazardZones,
+      alliedMinions: this.alliedMinions,
+      skyBeams: this.skyBeams,
       pickups: this.pickups,
       floatingTexts: this.floatingTexts,
       orbitingOrbs: this.orbitingOrbs,
@@ -484,6 +506,10 @@ export class GameSimulation {
     this.frostWaves.length = 0;
     this.lightningBolts.length = 0;
     this.dashGhosts.length = 0;
+    this.meleeSlashes.length = 0;
+    this.hazardZones.length = 0;
+    this.alliedMinions.length = 0;
+    this.skyBeams.length = 0;
     this.pickups.length = 0;
     this.floatingTexts.length = 0;
     this.orbitingOrbs.length = 0;
@@ -514,6 +540,9 @@ export class GameSimulation {
     this.lightningMaxCd = Math.max(2.0, LIGHTNING_BASE_CD * metaCdMul * hero.lightningCdMul);
     this.lightningCd = 0;
     this.frostSlowSec = 0;
+    this.whirlwindSec = 0;
+    this.whirlwindTickSec = 0;
+    this.slashFlipToggle = false;
     this.hasAegisShield = hero.startsWithAegis || meta.startWithAegis;
     this.hasPhoenixPact = false;
     this.phoenixReviveUsed = false;
@@ -577,11 +606,231 @@ export class GameSimulation {
     return this.goldBonusMul * comboBonus * ascensionBonus;
   }
 
-  private rollSpellDamage(baseDamage: number): { damage: number; isCrit: boolean } {
+  private rollSpellDamage(baseDamage: number, bonusCritChance = 0): { damage: number; isCrit: boolean } {
     const totalBase = baseDamage + this.spellPowerBonus;
-    const isCrit = this.critChance > 0 && this.rng.next() < this.critChance;
+    const effectiveCrit = Math.min(1, Math.max(0, this.critChance + bonusCritChance));
+    const isCrit = effectiveCrit > 0 && this.rng.next() < effectiveCrit;
     const damage = isCrit ? Math.max(totalBase + 1, Math.round(totalBase * this.critDamageMul)) : totalBase;
     return { damage, isCrit };
+  }
+
+  private spawnHazardZone(opts: {
+    angle: number;
+    distance: number;
+    radius: number;
+    fullRing?: boolean;
+    kind: HazardZoneKind;
+    element: FireballElement;
+    maxAgeSec: number;
+    tickIntervalSec: number;
+    damagePerTick: number;
+    slows: boolean;
+    dissolvesProjectiles: boolean;
+    appliesPoison?: boolean;
+  }): void {
+    if (this.hazardZones.length >= MAX_HAZARD_ZONES) {
+      this.hazardZones.shift();
+    }
+    this.hazardZones.push({
+      id: this.nextEntityId++,
+      angle: normalizeAngle(opts.angle),
+      distance: opts.distance,
+      radius: opts.radius,
+      fullRing: opts.fullRing,
+      kind: opts.kind,
+      element: opts.element,
+      ageSec: 0,
+      maxAgeSec: opts.maxAgeSec,
+      tickTimerSec: 0.08,
+      tickIntervalSec: opts.tickIntervalSec,
+      damagePerTick: opts.damagePerTick,
+      slows: opts.slows,
+      dissolvesProjectiles: opts.dissolvesProjectiles,
+      appliesPoison: opts.appliesPoison,
+    });
+  }
+
+  private spawnAlliedSkeleton(angle: number, distance: number, evolved: boolean): void {
+    if (this.alliedMinions.length >= MAX_ALLIED_MINIONS) {
+      this.alliedMinions.shift();
+    }
+    const maxHp = evolved ? 3 : 2;
+    this.alliedMinions.push({
+      id: this.nextEntityId++,
+      kind: 'frost_skeleton',
+      angle: normalizeAngle(angle),
+      distance: Math.max(this.config.playerOrbitRadius + 16, Math.min(this.config.spawnRadius * 0.85, distance)),
+      speed: evolved ? 158 : 132,
+      hp: maxHp,
+      maxHp,
+      ageSec: 0,
+      maxAgeSec: evolved ? 9.5 : 7.5,
+      animTime: this.rng.next() * 4,
+      attackCd: 0,
+      element: 'cyan',
+      evolved,
+    });
+  }
+
+  private spawnSkyBeam(
+    angle: number,
+    distance: number,
+    radius: number,
+    kind: SkyBeamKind,
+    element: FireballElement,
+    durationSec = 0.44,
+  ): void {
+    this.skyBeams.push({
+      id: this.nextEntityId++,
+      angle: normalizeAngle(angle),
+      distance,
+      radius,
+      kind,
+      element,
+      ageSec: 0,
+      durationSec,
+    });
+  }
+
+  private executeMeleeArc(opts: {
+    angle: number;
+    innerRadius: number;
+    outerRadius: number;
+    arcHalfWidth: number;
+    baseDamage: number;
+    bonusCritChance?: number;
+    knockback: number;
+    style: MeleeSlashStyle;
+    element: FireballElement;
+    evolved?: boolean;
+    durationSec?: number;
+    shatterProjectiles?: boolean;
+    breakWalls?: boolean;
+  }): { hitCount: number; slainCount: number } {
+    this.slashFlipToggle = !this.slashFlipToggle;
+    this.meleeSlashes.push({
+      id: this.nextEntityId++,
+      angle: normalizeAngle(opts.angle),
+      innerRadius: opts.innerRadius,
+      outerRadius: opts.outerRadius,
+      arcHalfWidth: opts.arcHalfWidth,
+      style: opts.style,
+      element: opts.element,
+      ageSec: 0,
+      durationSec: opts.durationSec ?? 0.28,
+      flipped: this.slashFlipToggle,
+      evolved: opts.evolved,
+    });
+
+    const applyWitchPoison = this.player.skin === 'elder_witch';
+    let hitCount = 0;
+    let slainCount = 0;
+
+    // 1. Cleave all monsters inside the melee arc
+    if (this.creatures.length > 0) {
+      let writeC = 0;
+      for (let i = 0; i < this.creatures.length; i++) {
+        const c = this.creatures[i]!;
+        const inRadial =
+          c.distance + c.radialHalfSize >= opts.innerRadius &&
+          c.distance - c.radialHalfSize <= opts.outerRadius;
+        const inArc =
+          opts.arcHalfWidth >= Math.PI - 0.01 ||
+          angularDistance(c.angle, opts.angle) <= opts.arcHalfWidth + c.angularHalfWidth;
+
+        if (inRadial && inArc) {
+          hitCount++;
+          const { damage, isCrit } = this.rollSpellDamage(opts.baseDamage, opts.bonusCritChance ?? 0);
+          c.hp -= damage;
+          c.hitFlashSec = 0.16;
+          if (isCrit) {
+            this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.25);
+          }
+          this.explosions.push({
+            id: this.nextEntityId++,
+            sector: 0,
+            sectorCount: 8,
+            innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+            outerDistance: c.distance + c.radialHalfSize,
+            centerAngle: c.angle,
+            element: opts.element,
+            ageSec: 0,
+            durationSec: WALL_EXPLOSION_DURATION_SEC * 0.85,
+          });
+          if (c.hp <= 0) {
+            slainCount++;
+            this.wallsCleared++;
+            this.recordKill(c);
+          } else {
+            c.distance += c.isBoss ? Math.round(opts.knockback * 0.25) : opts.knockback;
+            c.telegraphSec = 0;
+            if (applyWitchPoison) {
+              c.poisonSec = POISON_DURATION_SEC;
+            }
+            this.creatures[writeC++] = c;
+          }
+        } else {
+          this.creatures[writeC++] = c;
+        }
+      }
+      this.creatures.length = writeC;
+    }
+
+    // 2. Deflect/shatter incoming enemy projectiles caught in the blade sweep
+    if (opts.shatterProjectiles !== false && this.enemyProjectiles.length > 0) {
+      let writeP = 0;
+      for (let i = 0; i < this.enemyProjectiles.length; i++) {
+        const p = this.enemyProjectiles[i]!;
+        const inRadial =
+          p.distance + p.radialHalfSize >= opts.innerRadius &&
+          p.distance - p.radialHalfSize <= opts.outerRadius + 16;
+        const inArc =
+          opts.arcHalfWidth >= Math.PI - 0.01 ||
+          angularDistance(p.angle, opts.angle) <= opts.arcHalfWidth + p.angularHalfWidth + 0.08;
+        if (!(inRadial && inArc)) {
+          this.enemyProjectiles[writeP++] = p;
+        }
+      }
+      this.enemyProjectiles.length = writeP;
+    }
+
+    // 3. Shatter incoming curved walls in Wall Maze minigame when within blade reach
+    if (opts.breakWalls && this.walls.length > 0) {
+      let writeW = 0;
+      for (let i = 0; i < this.walls.length; i++) {
+        const w = this.walls[i]!;
+        const wInner = w.distance;
+        const wOuter = w.distance + w.thickness;
+        const inRadial = wOuter >= opts.innerRadius && wInner <= opts.outerRadius + 24;
+        const inArc =
+          opts.arcHalfWidth >= Math.PI - 0.01 ||
+          angleOverlapsSector(opts.angle, opts.arcHalfWidth * 0.65, w.sector, w.sectorCount);
+        if (inRadial && inArc) {
+          this.wallsCleared++;
+          this.explosions.push({
+            id: this.nextEntityId++,
+            sector: w.sector,
+            sectorCount: w.sectorCount,
+            innerDistance: w.distance,
+            outerDistance: w.distance + w.thickness,
+            element: opts.element,
+            ageSec: 0,
+            durationSec: WALL_EXPLOSION_DURATION_SEC,
+          });
+          this.emit({
+            type: 'wall_destroyed',
+            sector: w.sector,
+            distance: w.distance,
+            remainingCharges: this.fireballCharges,
+          });
+        } else {
+          this.walls[writeW++] = w;
+        }
+      }
+      this.walls.length = writeW;
+    }
+
+    return { hitCount, slainCount };
   }
 
   private spawnFloatingText(
@@ -721,7 +970,13 @@ export class GameSimulation {
   }
 
   /**
-   * Spell 1 — Fireball (Space / Up / W / 1): fires outward and explodes on walls or creatures.
+   * Ability Slot 1 (Space / Up / W / 1) — Class-Specific Primary Attack:
+   * - Master Wizard: Fireball (classic explosive arcane orb)
+   * - Elder Witch: Venom Volley (twin emerald piercing hexbolts)
+   * - Sun Paladin: Sunblade Cleave (wide golden greatsword melee arc + radiant wave)
+   * - Shadow Rogue: Twin Fang (X-cross melee dagger slash +25% Crit + twin throwing shurikens)
+   * - Pyro Berserker: Greataxe Cleave (heavy 3-dmg molten axe arc + cinder shockwave)
+   * - Frost Necromancer: Soul Scythe (chilling scythe cleave + piercing Bone Lance)
    */
   public castFireball(): boolean {
     if (this.phase !== 'playing' || !this.player.alive) {
@@ -734,26 +989,201 @@ export class GameSimulation {
     this.fireballCharges--;
     this.fireballCooldownSec = FIREBALL_COOLDOWN_SEC;
     const evolved = this.hasEvoMeteor;
+    const skin = this.player.skin;
+    const element = this.getElement();
+    const orbitR = this.config.playerOrbitRadius;
+    const reachScale = Math.min(1.65, 0.72 + this.fireballSplashScale * 0.28);
 
-    this.fireballs.push({
-      id: this.nextEntityId++,
-      angle: this.player.angle,
-      distance: this.config.playerOrbitRadius + this.config.playerRadialHalfSize * 0.6,
-      speed: FIREBALL_SPEED,
-      radius: evolved ? FIREBALL_RADIUS * 1.45 : FIREBALL_RADIUS,
-      angularHalfWidth: evolved ? FIREBALL_ANGULAR_HALF_WIDTH * 1.35 : FIREBALL_ANGULAR_HALF_WIDTH,
-      element: this.getElement(),
-      evolved,
-      ageSec: 0,
-    });
+    if (skin === 'elder_witch') {
+      // Venom Volley: twin emerald hexbolts in a tight V-spread (pierce 1 weak foe, poison elites)
+      const spread = evolved ? [-0.15, 0, 0.15] : [-0.09, 0.09];
+      for (let i = 0; i < spread.length; i++) {
+        this.fireballs.push({
+          id: this.nextEntityId++,
+          angle: normalizeAngle(this.player.angle + spread[i]!),
+          distance: orbitR + this.config.playerRadialHalfSize * 0.6,
+          speed: FIREBALL_SPEED * 1.06,
+          radius: evolved ? FIREBALL_RADIUS * 1.25 : FIREBALL_RADIUS * 0.95,
+          angularHalfWidth: FIREBALL_ANGULAR_HALF_WIDTH * 0.95,
+          element: 'green',
+          style: 'venom_bolt',
+          pierceLeft: evolved ? 2 : 1,
+          hitCreatureIds: [],
+          damageOverride: evolved ? 3 : 2,
+          evolved,
+          ageSec: 0,
+        });
+      }
+    } else if (skin === 'sun_paladin') {
+      // Sunblade Cleave: wide golden greatsword melee sweep + radiant crescent sword-wave
+      const outerR = Math.round((evolved ? 225 : 185) * reachScale);
+      const res = this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: Math.max(this.config.coreRadius * 0.8, orbitR - 22),
+        outerRadius: outerR,
+        arcHalfWidth: evolved ? 0.95 : 0.74,
+        baseDamage: evolved ? 4 : 2,
+        knockback: 28,
+        style: 'sunblade',
+        element: 'gold',
+        evolved,
+        durationSec: 0.28,
+        shatterProjectiles: true,
+        breakWalls: true,
+      });
+      this.fireballs.push({
+        id: this.nextEntityId++,
+        angle: this.player.angle,
+        distance: orbitR + 22,
+        speed: FIREBALL_SPEED * 0.94,
+        radius: evolved ? 16 : 13,
+        angularHalfWidth: evolved ? 0.18 : 0.14,
+        element: 'gold',
+        style: 'axe_wave',
+        pierceLeft: evolved ? 2 : 1,
+        hitCreatureIds: [],
+        damageOverride: evolved ? 3 : 2,
+        maxDistance: evolved ? this.config.spawnRadius * 0.98 : this.config.spawnRadius * 0.86,
+        evolved,
+        ageSec: 0,
+      });
+      this.screenShake = Math.max(this.screenShake, res.hitCount > 0 ? 0.34 : 0.18);
+    } else if (skin === 'shadow_rogue') {
+      // Twin Fang: rapid X-cross melee dagger slash (+25% Crit!) + twin spinning throwing daggers
+      const outerR = Math.round((evolved ? 195 : 162) * reachScale);
+      this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: Math.max(this.config.coreRadius * 0.8, orbitR - 22),
+        outerRadius: outerR,
+        arcHalfWidth: evolved ? 0.72 : 0.56,
+        baseDamage: evolved ? 3 : 2,
+        bonusCritChance: 0.25,
+        knockback: 14,
+        style: 'twin_fang',
+        element: 'violet',
+        evolved,
+        durationSec: 0.22,
+        shatterProjectiles: true,
+        breakWalls: true,
+      });
+      const daggerAngles = evolved ? [-0.14, 0, 0.14] : [-0.08, 0.08];
+      for (let i = 0; i < daggerAngles.length; i++) {
+        this.fireballs.push({
+          id: this.nextEntityId++,
+          angle: normalizeAngle(this.player.angle + daggerAngles[i]!),
+          distance: orbitR + 14,
+          speed: FIREBALL_SPEED * 1.24,
+          radius: 9,
+          angularHalfWidth: 0.075,
+          element: 'violet',
+          style: 'dagger',
+          pierceLeft: evolved ? 2 : 1,
+          hitCreatureIds: [],
+          damageOverride: evolved ? 2 : 1,
+          bonusCritChance: 0.25,
+          noSplash: true,
+          evolved,
+          ageSec: 0,
+        });
+      }
+      this.screenShake = Math.max(this.screenShake, 0.2);
+    } else if (skin === 'pyro_berserker') {
+      // Greataxe Cleave: brutal molten double-axe sweep (3 base dmg!) + flaming cinder wave
+      const outerR = Math.round((evolved ? 235 : 196) * reachScale);
+      const res = this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: Math.max(this.config.coreRadius * 0.75, orbitR - 24),
+        outerRadius: outerR,
+        arcHalfWidth: evolved ? 1.05 : 0.85,
+        baseDamage: evolved ? 5 : 3,
+        knockback: 36,
+        style: 'greataxe',
+        element: 'red',
+        evolved,
+        durationSec: 0.3,
+        shatterProjectiles: true,
+        breakWalls: true,
+      });
+      this.fireballs.push({
+        id: this.nextEntityId++,
+        angle: this.player.angle,
+        distance: orbitR + 24,
+        speed: FIREBALL_SPEED * 0.9,
+        radius: evolved ? 17 : 14,
+        angularHalfWidth: evolved ? 0.2 : 0.15,
+        element: 'red',
+        style: 'axe_wave',
+        pierceLeft: evolved ? 2 : 0,
+        hitCreatureIds: [],
+        damageOverride: evolved ? 4 : 2,
+        maxDistance: evolved ? this.config.spawnRadius * 0.96 : this.config.spawnRadius * 0.82,
+        evolved,
+        ageSec: 0,
+      });
+      this.screenShake = Math.max(this.screenShake, res.hitCount > 0 ? 0.42 : 0.24);
+    } else if (skin === 'frost_necromancer') {
+      // Soul Scythe: chilling spectral scythe cleave + piercing Bone Lance (pierces 3 monsters!)
+      const outerR = Math.round((evolved ? 210 : 178) * reachScale);
+      this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: Math.max(this.config.coreRadius * 0.8, orbitR - 20),
+        outerRadius: outerR,
+        arcHalfWidth: evolved ? 0.86 : 0.68,
+        baseDamage: evolved ? 3 : 2,
+        knockback: 20,
+        style: 'scythe',
+        element: 'cyan',
+        evolved,
+        durationSec: 0.27,
+        shatterProjectiles: true,
+        breakWalls: true,
+      });
+      this.frostSlowSec = Math.max(this.frostSlowSec, 0.55);
+      this.fireballs.push({
+        id: this.nextEntityId++,
+        angle: this.player.angle,
+        distance: orbitR + 18,
+        speed: FIREBALL_SPEED * 1.15,
+        radius: evolved ? 13 : 10,
+        angularHalfWidth: 0.085,
+        element: 'cyan',
+        style: 'bone_lance',
+        pierceLeft: evolved ? 4 : 3,
+        hitCreatureIds: [],
+        damageOverride: evolved ? 3 : 2,
+        noSplash: true,
+        evolved,
+        ageSec: 0,
+      });
+      this.screenShake = Math.max(this.screenShake, 0.22);
+    } else {
+      // Master Wizard (classic arcane kit — unchanged!)
+      this.fireballs.push({
+        id: this.nextEntityId++,
+        angle: this.player.angle,
+        distance: orbitR + this.config.playerRadialHalfSize * 0.6,
+        speed: FIREBALL_SPEED,
+        radius: evolved ? FIREBALL_RADIUS * 1.45 : FIREBALL_RADIUS,
+        angularHalfWidth: evolved ? FIREBALL_ANGULAR_HALF_WIDTH * 1.35 : FIREBALL_ANGULAR_HALF_WIDTH,
+        element,
+        style: 'fireball',
+        evolved,
+        ageSec: 0,
+      });
+    }
 
-    this.emit({ type: 'fireball_cast', remainingCharges: this.fireballCharges });
+    this.emit({ type: 'fireball_cast', remainingCharges: this.fireballCharges, skin });
     return true;
   }
 
   /**
-   * Spell 2 — Frost Nova (Q / 2): expanding 360° frost shockwave that shatters close monsters
-   * and chills all remaining monsters (-55% speed) or walls (-35% speed).
+   * Ability Slot 2 (Q / 2) — Class-Specific Tactical / AoE / Summon Skill:
+   * - Master Wizard: Frost Nova (360° glacial ring shatter + chill)
+   * - Elder Witch: Blight Pool (bubbling cauldron zone that melts foes & dissolves arrows)
+   * - Sun Paladin: Consecration (360° sacred ground ring burning & slowing foes for 4s)
+   * - Shadow Rogue: Fan of Knives (360° burst of 10+ piercing spinning steel daggers)
+   * - Pyro Berserker: Whirlwind (2.2s spinning greataxe cyclone shredding close foes)
+   * - Frost Necromancer: Raise Dead (summons 3+ allied Spectral Skeletons that hunt enemies)
    */
   public castFrostNova(): boolean {
     if (this.phase !== 'playing' || !this.player.alive || this.frostNovaCd > 0) {
@@ -761,15 +1191,244 @@ export class GameSimulation {
     }
 
     this.frostNovaCd = this.frostNovaMaxCd;
+    const evolved = this.hasEvoAbsoluteZero;
+    const skin = this.player.skin;
+    const element = this.getElement();
+    const orbitR = this.config.playerOrbitRadius;
+    let shatteredCount = 0;
+
+    if (skin === 'elder_witch') {
+      // Blight Pool: lingering bubbling toxic cauldron pool ahead + instant close splash + slow
+      const poolDist = orbitR + 82;
+      const poolRadius = 86 + this.frostRadiusBonus * 0.45 + (evolved ? 34 : 0);
+      const poolDur = 4.6 + this.frostDurationBonus * 0.55 + (evolved ? 1.5 : 0);
+      this.frostSlowSec = Math.max(this.frostSlowSec, 2.2 + this.frostDurationBonus * 0.5);
+      this.spawnHazardZone({
+        angle: this.player.angle,
+        distance: poolDist,
+        radius: poolRadius,
+        kind: 'blight_pool',
+        element: 'green',
+        maxAgeSec: poolDur,
+        tickIntervalSec: 0.52,
+        damagePerTick: evolved ? 2 : 1,
+        slows: true,
+        dissolvesProjectiles: true,
+        appliesPoison: true,
+      });
+      // Immediate cauldron splash burst around the Witch & pool
+      const res = this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: orbitR - 20,
+        outerRadius: poolDist + poolRadius * 0.65,
+        arcHalfWidth: Math.PI,
+        baseDamage: evolved ? 3 : 2,
+        knockback: 14,
+        style: 'leap_slam',
+        element: 'green',
+        evolved,
+        durationSec: 0.25,
+        shatterProjectiles: true,
+      });
+      shatteredCount += res.slainCount;
+      this.frostWaves.push({
+        id: this.nextEntityId++,
+        radius: orbitR,
+        maxRadius: Math.min(this.config.spawnRadius * 0.85, poolDist + poolRadius),
+        ageSec: 0,
+        durationSec: 0.42,
+        element: 'green',
+        evolved,
+      });
+      this.spawnFloatingText(this.player.angle, orbitR + 22, 'BLIGHT POOL!', '#5ce66d', 1.15);
+      this.screenShake = Math.max(this.screenShake, 0.28);
+      this.emit({ type: 'frost_nova_cast', shatteredCount, skin });
+      return true;
+    }
+
+    if (skin === 'sun_paladin') {
+      // Consecration: full 360° Golden Sacred Ground Ring burning & slowing enemies for 4s
+      const ringOuterR = Math.min(
+        this.config.spawnRadius * 0.82,
+        186 + this.frostRadiusBonus * 0.75 + (evolved ? 48 : 0),
+      );
+      const dur = 4.2 + this.frostDurationBonus * 0.55 + (evolved ? 1.5 : 0);
+      this.frostSlowSec = Math.max(this.frostSlowSec, 2.4 + this.frostDurationBonus * 0.5);
+      this.spawnHazardZone({
+        angle: 0,
+        distance: 0,
+        radius: ringOuterR,
+        fullRing: true,
+        kind: 'consecration',
+        element: 'gold',
+        maxAgeSec: dur,
+        tickIntervalSec: 0.58,
+        damagePerTick: evolved ? 2 : 1,
+        slows: true,
+        dissolvesProjectiles: evolved,
+      });
+      const res = this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: Math.max(this.config.coreRadius * 0.7, orbitR - 22),
+        outerRadius: ringOuterR,
+        arcHalfWidth: Math.PI,
+        baseDamage: evolved ? 3 : 2,
+        knockback: 22,
+        style: 'sunblade',
+        element: 'gold',
+        evolved,
+        durationSec: 0.3,
+        shatterProjectiles: true,
+      });
+      shatteredCount += res.slainCount;
+      this.frostWaves.push({
+        id: this.nextEntityId++,
+        radius: orbitR,
+        maxRadius: ringOuterR,
+        ageSec: 0,
+        durationSec: 0.48,
+        element: 'gold',
+        evolved,
+      });
+      this.spawnFloatingText(this.player.angle, orbitR + 22, 'CONSECRATION!', '#ffd85c', 1.15);
+      this.screenShake = Math.max(this.screenShake, 0.34);
+      this.emit({ type: 'frost_nova_cast', shatteredCount, skin });
+      return true;
+    }
+
+    if (skin === 'shadow_rogue') {
+      // Fan of Knives: 360° burst of 10 (or 14 evolved) piercing spinning steel daggers!
+      const knifeCount = evolved ? 14 : 10;
+      for (let i = 0; i < knifeCount; i++) {
+        const a = normalizeAngle(this.player.angle + (i / knifeCount) * TWO_PI);
+        this.fireballs.push({
+          id: this.nextEntityId++,
+          angle: a,
+          distance: orbitR + 12,
+          speed: FIREBALL_SPEED * 1.22,
+          radius: 10,
+          angularHalfWidth: 0.085,
+          element: 'violet',
+          style: 'dagger',
+          pierceLeft: evolved ? 2 : 1,
+          hitCreatureIds: [],
+          damageOverride: evolved ? 3 : 2,
+          bonusCritChance: 0.2,
+          noSplash: true,
+          evolved,
+          ageSec: 0,
+        });
+      }
+      // Also shred immediate close monsters & arrows caught in the knife spin
+      const closeRes = this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: orbitR - 22,
+        outerRadius: orbitR + 75 + this.frostRadiusBonus * 0.35,
+        arcHalfWidth: Math.PI,
+        baseDamage: evolved ? 3 : 2,
+        bonusCritChance: 0.2,
+        knockback: 16,
+        style: 'twin_fang',
+        element: 'violet',
+        evolved,
+        durationSec: 0.22,
+        shatterProjectiles: true,
+      });
+      shatteredCount += closeRes.slainCount;
+      this.frostWaves.push({
+        id: this.nextEntityId++,
+        radius: orbitR,
+        maxRadius: orbitR + 110,
+        ageSec: 0,
+        durationSec: 0.3,
+        element: 'violet',
+        evolved,
+      });
+      this.spawnFloatingText(this.player.angle, orbitR + 22, 'FAN OF KNIVES!', '#d59eff', 1.15);
+      this.screenShake = Math.max(this.screenShake, 0.26);
+      this.emit({ type: 'frost_nova_cast', shatteredCount, skin });
+      return true;
+    }
+
+    if (skin === 'pyro_berserker') {
+      // Whirlwind: 2.2s (+duration bonus) blazing greataxe cyclone shredding all close foes!
+      const wwDur = 2.2 + this.frostDurationBonus * 0.45 + (evolved ? 0.9 : 0);
+      this.whirlwindSec = Math.max(this.whirlwindSec, wwDur);
+      this.whirlwindTickSec = 0.22;
+      const wwRadius = Math.min(this.config.spawnRadius * 0.72, 168 + this.frostRadiusBonus * 0.45 + (evolved ? 38 : 0));
+      const res = this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: Math.max(this.config.coreRadius * 0.7, orbitR - 24),
+        outerRadius: wwRadius,
+        arcHalfWidth: Math.PI,
+        baseDamage: evolved ? 3 : 2,
+        knockback: 22,
+        style: 'greataxe',
+        element: 'red',
+        evolved,
+        durationSec: 0.26,
+        shatterProjectiles: true,
+      });
+      shatteredCount += res.slainCount;
+      this.frostWaves.push({
+        id: this.nextEntityId++,
+        radius: orbitR,
+        maxRadius: wwRadius + 18,
+        ageSec: 0,
+        durationSec: 0.38,
+        element: 'red',
+        evolved,
+      });
+      this.spawnFloatingText(this.player.angle, orbitR + 24, 'WHIRLWIND!', '#ff6b4a', 1.2);
+      this.screenShake = Math.max(this.screenShake, 0.34);
+      this.emit({ type: 'frost_nova_cast', shatteredCount, skin });
+      return true;
+    }
+
+    if (skin === 'frost_necromancer') {
+      // Raise Dead: summons 3 (4 evolved) allied Spectral Skeletons that march outward & hunt foes!
+      const count = evolved ? 4 : 3;
+      for (let i = 0; i < count; i++) {
+        const offset = ((i - (count - 1) * 0.5) * 0.75);
+        this.spawnAlliedSkeleton(this.player.angle + offset, orbitR + 28 + (i % 2) * 14, evolved);
+      }
+      const slowDuration = FROST_SLOW_BASE_SEC + this.frostDurationBonus;
+      this.frostSlowSec = Math.max(this.frostSlowSec, slowDuration);
+      const pulseRes = this.executeMeleeArc({
+        angle: this.player.angle,
+        innerRadius: orbitR - 20,
+        outerRadius: 155 + this.frostRadiusBonus * 0.45 + (evolved ? 40 : 0),
+        arcHalfWidth: Math.PI,
+        baseDamage: evolved ? 3 : 2,
+        knockback: 20,
+        style: 'scythe',
+        element: 'cyan',
+        evolved,
+        durationSec: 0.28,
+        shatterProjectiles: true,
+      });
+      shatteredCount += pulseRes.slainCount;
+      this.frostWaves.push({
+        id: this.nextEntityId++,
+        radius: orbitR,
+        maxRadius: 195 + this.frostRadiusBonus * 0.5,
+        ageSec: 0,
+        durationSec: 0.46,
+        element: 'cyan',
+        evolved,
+      });
+      this.spawnFloatingText(this.player.angle, orbitR + 24, `RAISE DEAD ×${count}!`, '#63f0ff', 1.15);
+      this.screenShake = Math.max(this.screenShake, 0.3);
+      this.emit({ type: 'frost_nova_cast', shatteredCount, skin });
+      return true;
+    }
+
+    // Master Wizard: Classic Frost Nova (unchanged!)
     const slowDuration = FROST_SLOW_BASE_SEC + this.frostDurationBonus;
     this.frostSlowSec = Math.max(this.frostSlowSec, slowDuration);
 
-    const evolved = this.hasEvoAbsoluteZero;
     const shatterRadius = 172 + this.frostRadiusBonus + (evolved ? 48 : 0);
     const baseDmg = evolved ? 4 : 2;
-    const element = this.getElement();
-    const applyWitchPoison = this.player.skin === 'elder_witch';
-    let shatteredCount = 0;
 
     let writeC = 0;
     for (let i = 0; i < this.creatures.length; i++) {
@@ -800,9 +1459,6 @@ export class GameSimulation {
           // Knock back surviving Armored Champion (gentle for Bosses) & interrupt any ranged wind-up
           c.distance += c.isBoss ? 10 : 24;
           c.telegraphSec = 0;
-          if (applyWitchPoison) {
-            c.poisonSec = POISON_DURATION_SEC;
-          }
           this.creatures[writeC++] = c;
         }
       } else {
@@ -832,7 +1488,7 @@ export class GameSimulation {
 
     this.frostWaves.push({
       id: this.nextEntityId++,
-      radius: this.config.playerOrbitRadius,
+      radius: orbitR,
       maxRadius: evolved
         ? this.config.spawnRadius * 0.96
         : Math.min(this.config.spawnRadius * 0.92, shatterRadius + 95),
@@ -843,13 +1499,18 @@ export class GameSimulation {
     });
 
     this.screenShake = Math.max(this.screenShake, evolved ? 0.42 : 0.28);
-    this.emit({ type: 'frost_nova_cast', shatteredCount });
+    this.emit({ type: 'frost_nova_cast', shatteredCount, skin });
     return true;
   }
 
   /**
-   * Spell 3 — Arcane Dash (E / Shift / 3): instant phase-blink around the circular orbit with
-   * brief invulnerability, leaving spectral afterimages and obliterating nearby monsters in path.
+   * Ability Slot 3 (E / Shift / 3) — Class-Specific Mobility / Defense Skill:
+   * - Master Wizard: Arcane Dash (phase-blink + afterimages)
+   * - Elder Witch: Broom Flight (longer curved flight dropping toxic spore pools)
+   * - Sun Paladin: Shield Bash (tower-shield charge; bashing 2+ foes restores Arcane Aegis!)
+   * - Shadow Rogue: Shadowstep (smoke bomb at departure + blink + guaranteed-CRIT backstab)
+   * - Pyro Berserker: Heroic Leap (orbital vault + seismic lava crater slam at landing)
+   * - Frost Necromancer: Wraith Walk (ghostly phase-glide + extends/summons Skeleton minions)
    */
   public castArcaneDash(dirOverride?: -1 | 1): boolean {
     if (this.phase !== 'playing' || !this.player.alive || this.dashCd > 0) {
@@ -857,17 +1518,27 @@ export class GameSimulation {
     }
 
     this.dashCd = this.dashMaxCd;
+    const skin = this.player.skin;
     const dir: -1 | 1 = dirOverride ?? (this.player.moveDir !== 0 ? this.player.moveDir : this.player.facing);
     const startAngle = this.player.angle;
-    const endAngle = normalizeAngle(startAngle + dir * DASH_ANGLE_STEP);
+    const angleStep =
+      skin === 'elder_witch'
+        ? 1.55
+        : skin === 'shadow_rogue'
+          ? 1.48
+          : skin === 'pyro_berserker' || skin === 'frost_necromancer'
+            ? 1.38
+            : DASH_ANGLE_STEP;
+    const endAngle = normalizeAngle(startAngle + dir * angleStep);
     const element = this.getElement();
-    const applyWitchPoison = this.player.skin === 'elder_witch';
-    const dashBaseDmg = this.player.skin === 'shadow_rogue' ? 3 : 2;
+    const orbitR = this.config.playerOrbitRadius;
+    const applyWitchPoison = skin === 'elder_witch';
+    const dashBaseDmg = skin === 'shadow_rogue' || skin === 'sun_paladin' ? 3 : 2;
     const ghostAngles: number[] = [];
 
     for (let g = 0; g < 4; g++) {
       const frac = g / 4;
-      const gAngle = normalizeAngle(startAngle + dir * DASH_ANGLE_STEP * frac);
+      const gAngle = normalizeAngle(startAngle + dir * angleStep * frac);
       ghostAngles.push(gAngle);
       this.dashGhosts.push({
         id: this.nextEntityId++,
@@ -881,8 +1552,8 @@ export class GameSimulation {
           id: this.nextEntityId++,
           sector: 0,
           sectorCount: 8,
-          innerDistance: Math.max(this.config.coreRadius * 0.7, this.config.playerOrbitRadius - 18),
-          outerDistance: this.config.playerOrbitRadius + 46,
+          innerDistance: Math.max(this.config.coreRadius * 0.7, orbitR - 18),
+          outerDistance: orbitR + 46,
           centerAngle: gAngle,
           element,
           ageSec: 0,
@@ -891,10 +1562,11 @@ export class GameSimulation {
       }
     }
 
-    // Slay any creature caught along the blink arc (and Phantom Blink afterimage detonations)
-    const blinkBandInner = this.config.playerOrbitRadius - 30;
-    const blinkBandOuter = this.config.playerOrbitRadius + 46;
-    const phantomBandOuter = this.config.playerOrbitRadius + 96;
+    // Slay/bash creatures along the dash path
+    const blinkBandInner = orbitR - 30;
+    const blinkBandOuter = orbitR + (skin === 'sun_paladin' ? 62 : 46);
+    const phantomBandOuter = orbitR + 96;
+    let hitAlongPath = 0;
     let slainCount = 0;
     let writeC = 0;
     for (let i = 0; i < this.creatures.length; i++) {
@@ -904,7 +1576,7 @@ export class GameSimulation {
       if (c.distance >= blinkBandInner && c.distance <= blinkBandOuter) {
         const distFromStart =
           dir === 1 ? normalizeAngle(c.angle - startAngle) : normalizeAngle(startAngle - c.angle);
-        if (distFromStart <= DASH_ANGLE_STEP + c.angularHalfWidth + 0.14) {
+        if (distFromStart <= angleStep + c.angularHalfWidth + 0.16) {
           hitByDash = true;
         }
       }
@@ -917,6 +1589,7 @@ export class GameSimulation {
         }
       }
       if (hitByDash || hitByPhantomBurst) {
+        hitAlongPath++;
         const { damage, isCrit } = this.rollSpellDamage(hitByDash ? dashBaseDmg : 2);
         c.hp -= damage;
         c.hitFlashSec = 0.16;
@@ -940,8 +1613,9 @@ export class GameSimulation {
           this.recordKill(c);
         } else {
           if (!c.isBoss) {
-            c.distance += 18;
+            c.distance += skin === 'sun_paladin' ? 48 : 18;
           }
+          c.telegraphSec = 0;
           if (applyWitchPoison) {
             c.poisonSec = POISON_DURATION_SEC;
           }
@@ -953,7 +1627,7 @@ export class GameSimulation {
     }
     this.creatures.length = writeC;
 
-    // Also disperse enemy projectiles along the phase-blink path
+    // Disperse enemy projectiles along the phase-blink path
     if (this.enemyProjectiles.length > 0) {
       let writeP = 0;
       for (let i = 0; i < this.enemyProjectiles.length; i++) {
@@ -962,7 +1636,7 @@ export class GameSimulation {
         if (p.distance >= blinkBandInner && p.distance <= blinkBandOuter) {
           const distFromStart =
             dir === 1 ? normalizeAngle(p.angle - startAngle) : normalizeAngle(startAngle - p.angle);
-          if (distFromStart <= DASH_ANGLE_STEP + p.angularHalfWidth + 0.14) {
+          if (distFromStart <= angleStep + p.angularHalfWidth + 0.16) {
             cut = true;
           }
         }
@@ -975,92 +1649,274 @@ export class GameSimulation {
 
     this.player.angle = endAngle;
     this.player.facing = dir;
-    this.player.invulnSec = Math.max(this.player.invulnSec, DASH_INVULN_SEC);
+    const invuln =
+      skin === 'shadow_rogue' || skin === 'frost_necromancer'
+        ? 0.58
+        : skin === 'sun_paladin' || skin === 'pyro_berserker'
+          ? 0.5
+          : DASH_INVULN_SEC;
+    this.player.invulnSec = Math.max(this.player.invulnSec, invuln);
     this.pushTrailInPlace(endAngle);
 
-    this.emit({ type: 'dash_cast', slainCount });
+    // Class-signature Mobility Secondary Effects!
+    if (skin === 'elder_witch') {
+      // Broom Flight: drops 2 lingering toxic spore clouds along the swept trajectory
+      const midA = normalizeAngle(startAngle + dir * angleStep * 0.45);
+      this.spawnHazardZone({
+        angle: startAngle,
+        distance: orbitR + 18,
+        radius: 56,
+        kind: 'blight_pool',
+        element: 'green',
+        maxAgeSec: 2.6,
+        tickIntervalSec: 0.55,
+        damagePerTick: 1,
+        slows: true,
+        dissolvesProjectiles: false,
+        appliesPoison: true,
+      });
+      this.spawnHazardZone({
+        angle: midA,
+        distance: orbitR + 24,
+        radius: 56,
+        kind: 'blight_pool',
+        element: 'green',
+        maxAgeSec: 2.6,
+        tickIntervalSec: 0.55,
+        damagePerTick: 1,
+        slows: true,
+        dissolvesProjectiles: false,
+        appliesPoison: true,
+      });
+    } else if (skin === 'sun_paladin') {
+      // Shield Bash: massive golden shield shockwave at end + restores Arcane Aegis if 2+ foes bashed!
+      const bashRes = this.executeMeleeArc({
+        angle: endAngle,
+        innerRadius: orbitR - 22,
+        outerRadius: orbitR + 95,
+        arcHalfWidth: 0.85,
+        baseDamage: 2,
+        knockback: 48,
+        style: 'shield_bash',
+        element: 'gold',
+        durationSec: 0.28,
+        shatterProjectiles: true,
+      });
+      slainCount += bashRes.slainCount;
+      if (hitAlongPath + bashRes.hitCount >= 2 && !this.hasAegisShield) {
+        this.hasAegisShield = true;
+        this.spawnFloatingText(endAngle, orbitR + 24, 'AEGIS FORGED!', '#ffd85c', 1.2);
+      }
+      this.screenShake = Math.max(this.screenShake, 0.34);
+    } else if (skin === 'shadow_rogue') {
+      // Shadowstep: drops a slowing Smoke Cloud at departure + guaranteed-CRIT Backstab upon landing!
+      this.spawnHazardZone({
+        angle: startAngle,
+        distance: orbitR + 16,
+        radius: 68,
+        kind: 'smoke_cloud',
+        element: 'violet',
+        maxAgeSec: 3.2,
+        tickIntervalSec: 0.65,
+        damagePerTick: 1,
+        slows: true,
+        dissolvesProjectiles: true,
+      });
+      const backstab = this.executeMeleeArc({
+        angle: endAngle,
+        innerRadius: orbitR - 22,
+        outerRadius: orbitR + 115,
+        arcHalfWidth: 0.78,
+        baseDamage: 2,
+        bonusCritChance: 1.0, // Guaranteed Backstab CRIT!
+        knockback: 18,
+        style: 'twin_fang',
+        element: 'violet',
+        durationSec: 0.25,
+        shatterProjectiles: true,
+      });
+      slainCount += backstab.slainCount;
+      this.spawnFloatingText(endAngle, orbitR + 22, 'BACKSTAB!', '#e2b8ff', 1.1);
+    } else if (skin === 'pyro_berserker') {
+      // Heroic Leap: crashes down in a blazing molten crater slam smashing everything near landing!
+      const slam = this.executeMeleeArc({
+        angle: endAngle,
+        innerRadius: Math.max(this.config.coreRadius * 0.7, orbitR - 28),
+        outerRadius: orbitR + 135,
+        arcHalfWidth: 1.05,
+        baseDamage: 3,
+        knockback: 38,
+        style: 'leap_slam',
+        element: 'red',
+        durationSec: 0.34,
+        shatterProjectiles: true,
+        breakWalls: true,
+      });
+      slainCount += slam.slainCount;
+      this.frostWaves.push({
+        id: this.nextEntityId++,
+        radius: orbitR,
+        maxRadius: orbitR + 125,
+        ageSec: 0,
+        durationSec: 0.36,
+        element: 'red',
+      });
+      this.spawnFloatingText(endAngle, orbitR + 24, 'CRATER SLAM!', '#ff6b4a', 1.2);
+      this.screenShake = Math.max(this.screenShake, 0.45);
+    } else if (skin === 'frost_necromancer') {
+      // Wraith Walk: extends active Skeleton Minions by +2s (or raises 1 fresh Skeleton if none!)
+      if (this.alliedMinions.length > 0) {
+        for (let i = 0; i < this.alliedMinions.length; i++) {
+          const m = this.alliedMinions[i]!;
+          m.ageSec = Math.max(0, m.ageSec - 2.0);
+          m.hp = Math.min(m.maxHp, m.hp + 1);
+        }
+        this.spawnFloatingText(endAngle, orbitR + 22, 'SOULS RENEWED!', '#7df2ff', 1.05);
+      } else {
+        this.spawnAlliedSkeleton(endAngle, orbitR + 30, this.hasEvoAbsoluteZero);
+        this.spawnFloatingText(endAngle, orbitR + 22, '+1 SKELETON!', '#7df2ff', 1.05);
+      }
+    }
+
+    this.emit({ type: 'dash_cast', slainCount, skin });
     return true;
   }
 
   /**
-   * Spell 4 — Chain Lightning (R / 4): locks onto the nearest threatening creature and chains
-   * across up to 4+ nearby monsters in jagged electric arcs (or zaps the nearest wall in Maze mode).
+   * Ability Slot 4 (R / 4) — Class-Specific Ultimate / Burst Skill:
+   * - Master Wizard: Chain Lightning (auto-chaining jagged electric bolts across 4+ monsters)
+   * - Elder Witch: Soul Hex (emerald pentagram beams + heavy venom + siphons +1 charge!)
+   * - Sun Paladin: Judgment (vertical golden heaven sky-pillars prioritizing Bosses & Elites!)
+   * - Shadow Rogue: Death Mark (instant shadow-blitz assassination chain with +35% Crit!)
+   * - Pyro Berserker: Seismic Sunder (molten magma geyser pillars + burning lava fissure zone!)
+   * - Frost Necromancer: Soul Harvest (icy soul-tether chains + raises a Skeleton at slain corpse!)
    */
   public castChainLightning(): boolean {
     if (this.phase !== 'playing' || !this.player.alive || this.lightningCd > 0) {
       return false;
     }
 
+    const skin = this.player.skin;
     const element = this.getElement();
     const evolved = this.hasEvoTempest;
-    const baseDmg = evolved ? 3 : 2;
-    const applyWitchPoison = this.player.skin === 'elder_witch';
+    const applyWitchPoison = skin === 'elder_witch';
     const orbitR = this.config.playerOrbitRadius;
     const playerX = Math.cos(this.player.angle) * orbitR;
     const playerY = Math.sin(this.player.angle) * orbitR;
 
     if (this.creatures.length > 0) {
-      // Find closest threatening creature inside the arena horizon
-      let firstIdx = -1;
-      let bestDist = Number.POSITIVE_INFINITY;
-      for (let i = 0; i < this.creatures.length; i++) {
-        const c = this.creatures[i]!;
-        if (c.distance > this.config.spawnRadius * 0.98) continue;
-        if (c.distance < bestDist) {
-          bestDist = c.distance;
-          firstIdx = i;
-        }
-      }
+      // Target selection varies by class! Sun Paladin Judgment prioritizes Bosses & high-HP Elites!
+      const hitIndices = new Set<number>();
+      const orderedTargets: number[] = [];
 
-      if (firstIdx < 0) {
-        return false;
+      if (skin === 'sun_paladin') {
+        // Judgment: prioritize Bosses & highest-HP threats inside horizon
+        const scored: { idx: number; score: number }[] = [];
+        for (let i = 0; i < this.creatures.length; i++) {
+          const c = this.creatures[i]!;
+          if (c.distance > this.config.spawnRadius * 0.98) continue;
+          const score = (c.isBoss ? 1000 : 0) + c.hp * 80 - c.distance * 0.25;
+          scored.push({ idx: i, score });
+        }
+        if (scored.length === 0) return false;
+        scored.sort((a, b) => b.score - a.score);
+        const maxHits = Math.min(this.lightningMaxTargets, scored.length);
+        for (let k = 0; k < maxHits; k++) {
+          const idx = scored[k]!.idx;
+          hitIndices.add(idx);
+          orderedTargets.push(idx);
+        }
+      } else {
+        // Find closest threatening creature inside the arena horizon, then greedily chain
+        let firstIdx = -1;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < this.creatures.length; i++) {
+          const c = this.creatures[i]!;
+          if (c.distance > this.config.spawnRadius * 0.98) continue;
+          if (c.distance < bestDist) {
+            bestDist = c.distance;
+            firstIdx = i;
+          }
+        }
+        if (firstIdx < 0) return false;
+
+        hitIndices.add(firstIdx);
+        orderedTargets.push(firstIdx);
+
+        let cur = this.creatures[firstIdx]!;
+        let curX = Math.cos(cur.angle) * cur.distance;
+        let curY = Math.sin(cur.angle) * cur.distance;
+        const maxHits = skin === 'elder_witch' ? this.lightningMaxTargets + 1 : this.lightningMaxTargets;
+        const chainRange = evolved || skin === 'shadow_rogue' ? 225 : 175;
+        const chainRangeSq = chainRange * chainRange;
+
+        while (hitIndices.size < maxHits) {
+          let nextIdx = -1;
+          let minSq = chainRangeSq;
+          for (let i = 0; i < this.creatures.length; i++) {
+            if (hitIndices.has(i)) continue;
+            const cand = this.creatures[i]!;
+            if (cand.distance > this.config.spawnRadius * 0.98) continue;
+            const cx = Math.cos(cand.angle) * cand.distance;
+            const cy = Math.sin(cand.angle) * cand.distance;
+            const dSq = (cx - curX) * (cx - curX) + (cy - curY) * (cy - curY);
+            if (dSq < minSq) {
+              minSq = dSq;
+              nextIdx = i;
+            }
+          }
+          if (nextIdx < 0) break;
+          hitIndices.add(nextIdx);
+          orderedTargets.push(nextIdx);
+          cur = this.creatures[nextIdx]!;
+          curX = Math.cos(cur.angle) * cur.distance;
+          curY = Math.sin(cur.angle) * cur.distance;
+        }
       }
 
       this.lightningCd = this.lightningMaxCd;
-      const hitIndices = new Set<number>([firstIdx]);
       const points: { x: number; y: number }[] = [{ x: playerX, y: playerY }];
-
-      let cur = this.creatures[firstIdx]!;
-      let curX = Math.cos(cur.angle) * cur.distance;
-      let curY = Math.sin(cur.angle) * cur.distance;
-      points.push({ x: curX, y: curY });
-
-      // Greedily chain to nearby monsters within 165 world units (200 when evolved)
-      const chainRange = evolved ? 200 : 165;
-      const chainRangeSq = chainRange * chainRange;
-      while (hitIndices.size < this.lightningMaxTargets) {
-        let nextIdx = -1;
-        let minSq = chainRangeSq;
-        for (let i = 0; i < this.creatures.length; i++) {
-          if (hitIndices.has(i)) continue;
-          const cand = this.creatures[i]!;
-          if (cand.distance > this.config.spawnRadius * 0.98) continue;
-          const cx = Math.cos(cand.angle) * cand.distance;
-          const cy = Math.sin(cand.angle) * cand.distance;
-          const dSq = (cx - curX) * (cx - curX) + (cy - curY) * (cy - curY);
-          if (dSq < minSq) {
-            minSq = dSq;
-            nextIdx = i;
-          }
-        }
-        if (nextIdx < 0) break;
-        hitIndices.add(nextIdx);
-        cur = this.creatures[nextIdx]!;
-        curX = Math.cos(cur.angle) * cur.distance;
-        curY = Math.sin(cur.angle) * cur.distance;
-        points.push({ x: curX, y: curY });
+      for (let k = 0; k < orderedTargets.length; k++) {
+        const t = this.creatures[orderedTargets[k]!]!;
+        points.push({ x: Math.cos(t.angle) * t.distance, y: Math.sin(t.angle) * t.distance });
       }
+
+      const baseDmg =
+        skin === 'sun_paladin' || skin === 'pyro_berserker'
+          ? evolved
+            ? 5
+            : 3
+          : evolved
+            ? 3
+            : 2;
+      const bonusCrit = skin === 'shadow_rogue' ? 0.35 : 0;
+
+      let lastSlainAngle = this.player.angle;
+      let lastSlainDist = orbitR + 65;
+      let slainInCast = 0;
 
       let writeC = 0;
       for (let i = 0; i < this.creatures.length; i++) {
         const c = this.creatures[i]!;
         if (hitIndices.has(i)) {
-          const { damage, isCrit } = this.rollSpellDamage(baseDmg);
+          const { damage, isCrit } = this.rollSpellDamage(baseDmg, bonusCrit);
           c.hp -= damage;
-          c.hitFlashSec = 0.16;
+          c.hitFlashSec = 0.18;
           if (isCrit) {
             this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.25);
           }
+
+          // Class-unique Ultimate Visuals per target!
+          if (skin === 'sun_paladin') {
+            this.spawnSkyBeam(c.angle, c.distance, 30, 'judgment', 'gold', 0.48);
+          } else if (skin === 'elder_witch') {
+            this.spawnSkyBeam(c.angle, c.distance, 26, 'soul_hex', 'green', 0.48);
+          } else if (skin === 'shadow_rogue') {
+            this.spawnSkyBeam(c.angle, c.distance, 26, 'death_mark', 'violet', 0.36);
+          } else if (skin === 'pyro_berserker') {
+            this.spawnSkyBeam(c.angle, c.distance, 32, 'fissure_pillar', 'red', 0.48);
+          }
+
           this.explosions.push({
             id: this.nextEntityId++,
             sector: 0,
@@ -1073,12 +1929,18 @@ export class GameSimulation {
             durationSec: WALL_EXPLOSION_DURATION_SEC,
           });
           if (c.hp <= 0) {
+            slainInCast++;
+            lastSlainAngle = c.angle;
+            lastSlainDist = c.distance;
             this.wallsCleared++;
             this.recordKill(c);
           } else {
             c.telegraphSec = 0;
+            if (skin === 'pyro_berserker' && !c.isBoss) {
+              c.distance += 32;
+            }
             if (applyWitchPoison) {
-              c.poisonSec = POISON_DURATION_SEC;
+              c.poisonSec = 5.0; // Heavy Soul Hex venom burn!
             }
             this.creatures[writeC++] = c;
           }
@@ -1088,16 +1950,53 @@ export class GameSimulation {
       }
       this.creatures.length = writeC;
 
-      this.lightningBolts.push({
-        id: this.nextEntityId++,
-        points,
-        ageSec: 0,
-        durationSec: evolved ? LIGHTNING_DURATION_SEC * 1.25 : LIGHTNING_DURATION_SEC,
-        element,
-        evolved,
-      });
-      this.screenShake = Math.max(this.screenShake, evolved ? 0.44 : 0.34);
-      this.emit({ type: 'lightning_cast', chainedCount: hitIndices.size });
+      // Render chain-bolt arc for Master Wizard, Elder Witch (curse tethers), Shadow Rogue (shadow-blitz trail), and Frost Necromancer (soul tethers)
+      if (skin !== 'sun_paladin' && skin !== 'pyro_berserker') {
+        this.lightningBolts.push({
+          id: this.nextEntityId++,
+          points,
+          ageSec: 0,
+          durationSec: evolved ? LIGHTNING_DURATION_SEC * 1.25 : LIGHTNING_DURATION_SEC,
+          element,
+          evolved,
+        });
+      }
+
+      // Class-unique Ultimate Payoffs!
+      if (skin === 'elder_witch') {
+        if (this.fireballCharges < this.maxFireballCharges) {
+          this.fireballCharges++;
+        }
+        this.spawnFloatingText(this.player.angle, orbitR + 22, 'SOUL SIPHON +1!', '#7dff78', 1.12);
+      } else if (skin === 'sun_paladin') {
+        this.spawnFloatingText(this.player.angle, orbitR + 24, 'JUDGMENT!', '#ffe066', 1.25);
+      } else if (skin === 'shadow_rogue') {
+        this.spawnFloatingText(this.player.angle, orbitR + 24, 'DEATH MARK!', '#ff66b2', 1.2);
+      } else if (skin === 'pyro_berserker') {
+        // Seismic Sunder also leaves a burning molten lava fissure zone ahead of the Berserker!
+        this.spawnHazardZone({
+          angle: this.player.angle,
+          distance: orbitR + 92,
+          radius: 82 + (evolved ? 28 : 0),
+          kind: 'fissure',
+          element: 'red',
+          maxAgeSec: 3.8,
+          tickIntervalSec: 0.5,
+          damagePerTick: evolved ? 2 : 1,
+          slows: true,
+          dissolvesProjectiles: false,
+        });
+        this.spawnFloatingText(this.player.angle, orbitR + 24, 'SEISMIC SUNDER!', '#ff8a36', 1.2);
+      } else if (skin === 'frost_necromancer') {
+        // Soul Harvest raises a bonus Spectral Skeleton from the slain corpse!
+        if (slainInCast > 0) {
+          this.spawnAlliedSkeleton(lastSlainAngle, lastSlainDist, evolved || this.hasEvoAbsoluteZero);
+          this.spawnFloatingText(lastSlainAngle, lastSlainDist, 'SOUL RAISED!', '#63f0ff', 1.15);
+        }
+      }
+
+      this.screenShake = Math.max(this.screenShake, evolved ? 0.46 : 0.36);
+      this.emit({ type: 'lightning_cast', chainedCount: hitIndices.size, skin });
       return true;
     }
 
@@ -1120,14 +2019,25 @@ export class GameSimulation {
     const arcCenter = getSectorArc(destroyed.sector, destroyed.sectorCount).center;
     const wx = Math.cos(arcCenter) * (destroyed.distance + destroyed.thickness * 0.5);
     const wy = Math.sin(arcCenter) * (destroyed.distance + destroyed.thickness * 0.5);
-    this.lightningBolts.push({
-      id: this.nextEntityId++,
-      points: [{ x: playerX, y: playerY }, { x: wx, y: wy }],
-      ageSec: 0,
-      durationSec: LIGHTNING_DURATION_SEC,
-      element,
-      evolved,
-    });
+    if (skin === 'sun_paladin' || skin === 'pyro_berserker') {
+      this.spawnSkyBeam(
+        arcCenter,
+        destroyed.distance + destroyed.thickness * 0.5,
+        30,
+        skin === 'sun_paladin' ? 'judgment' : 'fissure_pillar',
+        element,
+        0.45,
+      );
+    } else {
+      this.lightningBolts.push({
+        id: this.nextEntityId++,
+        points: [{ x: playerX, y: playerY }, { x: wx, y: wy }],
+        ageSec: 0,
+        durationSec: LIGHTNING_DURATION_SEC,
+        element,
+        evolved,
+      });
+    }
     this.explosions.push({
       id: this.nextEntityId++,
       sector: destroyed.sector,
@@ -1139,7 +2049,7 @@ export class GameSimulation {
       durationSec: WALL_EXPLOSION_DURATION_SEC,
     });
     this.screenShake = Math.max(this.screenShake, 0.32);
-    this.emit({ type: 'lightning_cast', chainedCount: 1 });
+    this.emit({ type: 'lightning_cast', chainedCount: 1, skin });
     return true;
   }
 
@@ -1413,6 +2323,10 @@ export class GameSimulation {
     this.frostWaves.length = 0;
     this.lightningBolts.length = 0;
     this.dashGhosts.length = 0;
+    this.meleeSlashes.length = 0;
+    this.hazardZones.length = 0;
+    this.alliedMinions.length = 0;
+    this.skyBeams.length = 0;
     this.pickups.length = 0;
     this.floatingTexts.length = 0;
     this.orbitingOrbs.length = 0;
@@ -1436,6 +2350,9 @@ export class GameSimulation {
     this.dashCd = 0;
     this.lightningCd = 0;
     this.frostSlowSec = 0;
+    this.whirlwindSec = 0;
+    this.whirlwindTickSec = 0;
+    this.slashFlipToggle = false;
     this.hasAegisShield = false;
     this.hasPhoenixPact = false;
     this.phoenixReviveUsed = false;
@@ -1538,10 +2455,13 @@ export class GameSimulation {
     // 3. Player orbital steering + forgiving side-slide along curved walls & radial dividers
     this.updatePlayerMovement(dt, input);
 
-    // 4. Advance wizard fireballs, orbiting familiar orbs, arena pickups & spell FX BEFORE lethal collision
+    // 4. Advance class skills (projectiles, whirlwind, hazard zones, allied skeletons, orbs, pickups & FX) BEFORE collision
     const chillFactor = this.frostSlowSec > 0 ? (biome.mode === 'creatures' ? 0.45 : 0.65) : 1;
     const deltaR = this.wallSpeed * chillFactor * dt;
     this.advanceFireballs(dt);
+    this.advanceWhirlwind(dt);
+    this.advanceHazardZones(dt);
+    this.advanceAlliedMinions(dt);
     this.advanceOrbitingOrbs(dt);
     this.advancePickups(dt);
     this.advanceExplosions(dt, deltaR * 0.55);
@@ -2550,6 +3470,7 @@ export class GameSimulation {
         for (let cIdx = 0; cIdx < this.creatures.length; cIdx++) {
           const c = this.creatures[cIdx]!;
           if (c.distance < fb.distance - 24 || c.distance > this.config.spawnRadius * 1.02) continue;
+          if (fb.hitCreatureIds && fb.hitCreatureIds.includes(c.id)) continue;
           const aDist = angularDistance(fb.angle, c.angle);
           if (aDist > 1.35) continue;
           const rDiff = Math.abs(c.distance - fb.distance);
@@ -2591,6 +3512,7 @@ export class GameSimulation {
 
       for (let cIdx = 0; cIdx < this.creatures.length; cIdx++) {
         const c = this.creatures[cIdx]!;
+        if (fb.hitCreatureIds && fb.hitCreatureIds.includes(c.id)) continue;
         if (
           fb.distance + fb.radius >= c.distance - c.radialHalfSize &&
           fb.distance - fb.radius <= c.distance + c.radialHalfSize
@@ -2608,8 +3530,10 @@ export class GameSimulation {
         const primary = this.creatures[hitCreatureIndex]!;
         const blastAngle = primary.angle;
         const blastDist = primary.distance;
-        const directBase = fb.evolved ? 4 : 2;
+        const directBase = fb.damageOverride ?? (fb.evolved ? 4 : 2);
         const splashBase = fb.evolved ? 2 : 1;
+        const bonusCrit = fb.bonusCritChance ?? 0;
+        const canPierce = (fb.pierceLeft ?? 0) > 0;
         let primaryCrit = false;
 
         let writeC = 0;
@@ -2618,9 +3542,12 @@ export class GameSimulation {
           const isDirect = cIdx === hitCreatureIndex;
           const isSplashHit =
             isDirect ||
-            (Math.abs(c.distance - blastDist) <= splashRadial && angularDistance(c.angle, blastAngle) <= splashAngle);
+            (!fb.noSplash &&
+              !canPierce &&
+              Math.abs(c.distance - blastDist) <= splashRadial &&
+              angularDistance(c.angle, blastAngle) <= splashAngle);
           if (isSplashHit) {
-            const { damage, isCrit } = this.rollSpellDamage(isDirect ? directBase : splashBase);
+            const { damage, isCrit } = this.rollSpellDamage(isDirect ? directBase : splashBase, bonusCrit);
             if (isDirect) primaryCrit = isCrit;
             c.hp -= damage;
             c.hitFlashSec = 0.14;
@@ -2636,7 +3563,7 @@ export class GameSimulation {
               centerAngle: c.angle,
               element: fb.element,
               ageSec: 0,
-              durationSec: WALL_EXPLOSION_DURATION_SEC,
+              durationSec: WALL_EXPLOSION_DURATION_SEC * (fb.noSplash ? 0.72 : 1),
             });
             if (c.hp <= 0) {
               this.wallsCleared++;
@@ -2647,7 +3574,7 @@ export class GameSimulation {
                 c.distance += 14;
               }
               c.telegraphSec = 0;
-              if (applyWitchPoison) {
+              if (applyWitchPoison || fb.style === 'venom_bolt') {
                 c.poisonSec = POISON_DURATION_SEC;
               }
               this.creatures[writeC++] = c;
@@ -2658,7 +3585,7 @@ export class GameSimulation {
         }
         this.creatures.length = writeC;
 
-        this.screenShake = Math.max(this.screenShake, fb.evolved ? 0.5 : 0.36);
+        this.screenShake = Math.max(this.screenShake, fb.evolved ? 0.48 : fb.noSplash ? 0.18 : 0.34);
         this.emit({
           type: 'creature_slain',
           kind: primary.kind,
@@ -2666,6 +3593,16 @@ export class GameSimulation {
           remainingCharges: this.fireballCharges,
           isCrit: primaryCrit,
         });
+
+        if (canPierce) {
+          fb.pierceLeft = (fb.pierceLeft ?? 1) - 1;
+          if (!fb.hitCreatureIds) fb.hitCreatureIds = [];
+          fb.hitCreatureIds.push(primary.id);
+          const capDist = fb.maxDistance ?? maxHorizon;
+          if (fb.distance < capDist) {
+            this.fireballs[fbWrite++] = fb;
+          }
+        }
         continue;
       }
 
@@ -2695,12 +3632,228 @@ export class GameSimulation {
         continue;
       }
 
-      if (fb.distance < maxHorizon) {
+      const capDist = fb.maxDistance ?? maxHorizon;
+      if (fb.distance < capDist) {
         this.fireballs[fbWrite++] = fb;
       }
     }
 
     this.fireballs.length = fbWrite;
+  }
+
+  private advanceWhirlwind(dt: number): void {
+    if (this.whirlwindSec <= 0) return;
+    this.whirlwindSec = Math.max(0, this.whirlwindSec - dt);
+    this.whirlwindTickSec -= dt;
+    if (this.whirlwindTickSec > 0) return;
+
+    this.whirlwindTickSec = 0.24;
+    const evolved = this.hasEvoAbsoluteZero;
+    const orbitR = this.config.playerOrbitRadius;
+    const wwRadius = Math.min(this.config.spawnRadius * 0.72, 168 + this.frostRadiusBonus * 0.45 + (evolved ? 38 : 0));
+
+    this.executeMeleeArc({
+      angle: this.player.angle,
+      innerRadius: Math.max(this.config.coreRadius * 0.7, orbitR - 24),
+      outerRadius: wwRadius,
+      arcHalfWidth: Math.PI,
+      baseDamage: evolved ? 2 : 1,
+      knockback: 18,
+      style: 'greataxe',
+      element: 'red',
+      evolved,
+      durationSec: 0.2,
+      shatterProjectiles: true,
+    });
+  }
+
+  private advanceHazardZones(dt: number): void {
+    if (this.hazardZones.length === 0) return;
+
+    let writeZ = 0;
+    for (let zIdx = 0; zIdx < this.hazardZones.length; zIdx++) {
+      const z = this.hazardZones[zIdx]!;
+      z.ageSec += dt;
+      if (z.ageSec >= z.maxAgeSec) {
+        continue;
+      }
+
+      const zx = z.fullRing ? 0 : Math.cos(z.angle) * z.distance;
+      const zy = z.fullRing ? 0 : Math.sin(z.angle) * z.distance;
+      const radSq = z.radius * z.radius;
+
+      // Dissolve incoming enemy projectiles crossing Blight Pools / Smoke Clouds / Evolved Consecration
+      if (z.dissolvesProjectiles && this.enemyProjectiles.length > 0) {
+        let writeP = 0;
+        for (let i = 0; i < this.enemyProjectiles.length; i++) {
+          const p = this.enemyProjectiles[i]!;
+          let inside = false;
+          if (z.fullRing) {
+            inside = p.distance <= z.radius && p.distance >= this.config.coreRadius * 0.6;
+          } else {
+            const px = Math.cos(p.angle) * p.distance;
+            const py = Math.sin(p.angle) * p.distance;
+            const dx = px - zx;
+            const dy = py - zy;
+            inside = dx * dx + dy * dy <= radSq;
+          }
+          if (!inside) {
+            this.enemyProjectiles[writeP++] = p;
+          }
+        }
+        this.enemyProjectiles.length = writeP;
+      }
+
+      z.tickTimerSec -= dt;
+      if (z.tickTimerSec <= 0) {
+        z.tickTimerSec = z.tickIntervalSec;
+        if (this.creatures.length > 0) {
+          let writeC = 0;
+          for (let i = 0; i < this.creatures.length; i++) {
+            const c = this.creatures[i]!;
+            let inside = false;
+            if (z.fullRing) {
+              inside = c.distance - c.radialHalfSize <= z.radius && c.distance + c.radialHalfSize >= this.config.coreRadius * 0.7;
+            } else {
+              const cx = Math.cos(c.angle) * c.distance;
+              const cy = Math.sin(c.angle) * c.distance;
+              const dx = cx - zx;
+              const dy = cy - zy;
+              const effR = z.radius + c.radialHalfSize;
+              inside = dx * dx + dy * dy <= effR * effR;
+            }
+
+            if (inside) {
+              const { damage, isCrit } = this.rollSpellDamage(z.damagePerTick);
+              c.hp -= damage;
+              c.hitFlashSec = 0.12;
+              if (isCrit) {
+                this.spawnFloatingText(c.angle, c.distance, `CRIT ${damage}!`, '#ffd85c', 1.15);
+              }
+              if (z.appliesPoison) {
+                c.poisonSec = Math.max(c.poisonSec ?? 0, POISON_DURATION_SEC);
+              }
+              if (z.slows && !c.isBoss) {
+                c.distance += 6; // Subtle bog-down pushback inside pool/consecration/smoke
+              }
+              if (c.hp <= 0) {
+                this.explosions.push({
+                  id: this.nextEntityId++,
+                  sector: 0,
+                  sectorCount: 8,
+                  innerDistance: Math.max(this.config.coreRadius * 0.6, c.distance - c.radialHalfSize),
+                  outerDistance: c.distance + c.radialHalfSize,
+                  centerAngle: c.angle,
+                  element: z.element,
+                  ageSec: 0,
+                  durationSec: WALL_EXPLOSION_DURATION_SEC * 0.8,
+                });
+                this.wallsCleared++;
+                this.recordKill(c);
+                continue;
+              }
+            }
+            this.creatures[writeC++] = c;
+          }
+          this.creatures.length = writeC;
+        }
+      }
+
+      this.hazardZones[writeZ++] = z;
+    }
+    this.hazardZones.length = writeZ;
+  }
+
+  private advanceAlliedMinions(dt: number): void {
+    if (this.alliedMinions.length === 0) return;
+
+    const minDist = this.config.playerOrbitRadius + 16;
+    const maxDist = this.config.spawnRadius * 0.92;
+    let writeM = 0;
+
+    for (let mIdx = 0; mIdx < this.alliedMinions.length; mIdx++) {
+      const m = this.alliedMinions[mIdx]!;
+      m.ageSec += dt;
+      m.animTime += dt;
+      m.attackCd = Math.max(0, m.attackCd - dt);
+      if (m.ageSec >= m.maxAgeSec || m.hp <= 0) {
+        continue;
+      }
+
+      // Find nearest enemy inside the arena to hunt
+      const mx = Math.cos(m.angle) * m.distance;
+      const my = Math.sin(m.angle) * m.distance;
+      let targetIdx = -1;
+      let bestSq = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < this.creatures.length; i++) {
+        const c = this.creatures[i]!;
+        if (c.distance > this.config.spawnRadius * 0.98) continue;
+        const cx = Math.cos(c.angle) * c.distance;
+        const cy = Math.sin(c.angle) * c.distance;
+        const dSq = (cx - mx) * (cx - mx) + (cy - my) * (cy - my);
+        if (dSq < bestSq) {
+          bestSq = dSq;
+          targetIdx = i;
+        }
+      }
+
+      if (targetIdx >= 0) {
+        const target = this.creatures[targetIdx]!;
+        const dAngle = shortestAngleDelta(m.angle, target.angle);
+        const maxTurn = (m.speed / Math.max(60, m.distance)) * 1.65 * dt;
+        m.angle = normalizeAngle(m.angle + Math.max(-maxTurn, Math.min(maxTurn, dAngle)));
+        const dRad = target.distance - m.distance;
+        const radStep = m.speed * dt;
+        m.distance = Math.max(minDist, Math.min(maxDist, m.distance + Math.max(-radStep, Math.min(radStep, dRad))));
+
+        // Check melee strike contact with target
+        const nx = Math.cos(m.angle) * m.distance;
+        const ny = Math.sin(m.angle) * m.distance;
+        const tx = Math.cos(target.angle) * target.distance;
+        const ty = Math.sin(target.angle) * target.distance;
+        const contactDist = target.radialHalfSize + 18;
+        if (m.attackCd <= 0 && (tx - nx) * (tx - nx) + (ty - ny) * (ty - ny) <= contactDist * contactDist) {
+          m.attackCd = 0.42;
+          m.hp--;
+          const { damage, isCrit } = this.rollSpellDamage(m.evolved ? 3 : 2);
+          target.hp -= damage;
+          target.hitFlashSec = 0.16;
+          if (isCrit) {
+            this.spawnFloatingText(target.angle, target.distance, `CRIT ${damage}!`, '#ffd85c', 1.15);
+          }
+          this.explosions.push({
+            id: this.nextEntityId++,
+            sector: 0,
+            sectorCount: 8,
+            innerDistance: Math.max(this.config.coreRadius * 0.6, target.distance - target.radialHalfSize),
+            outerDistance: target.distance + target.radialHalfSize,
+            centerAngle: target.angle,
+            element: 'cyan',
+            ageSec: 0,
+            durationSec: WALL_EXPLOSION_DURATION_SEC * 0.78,
+          });
+          if (target.hp <= 0) {
+            this.creatures.splice(targetIdx, 1);
+            this.wallsCleared++;
+            this.recordKill(target);
+          } else if (!target.isBoss) {
+            target.distance += 18;
+            target.telegraphSec = 0;
+          }
+        }
+      } else {
+        // Patrol cleanly around the outer guard ring when arena is momentarily clear
+        m.angle = normalizeAngle(m.angle + 1.15 * dt);
+        const patrolR = this.config.playerOrbitRadius + 68;
+        const dRad = patrolR - m.distance;
+        m.distance += Math.max(-65 * dt, Math.min(65 * dt, dRad));
+      }
+
+      if (m.hp > 0) {
+        this.alliedMinions[writeM++] = m;
+      }
+    }
+    this.alliedMinions.length = writeM;
   }
 
   private advanceExplosions(dt: number, inwardDrift: number): void {
@@ -2760,6 +3913,30 @@ export class GameSimulation {
       this.dashGhosts.length = write;
     }
 
+    if (this.meleeSlashes.length > 0) {
+      let write = 0;
+      for (let i = 0; i < this.meleeSlashes.length; i++) {
+        const s = this.meleeSlashes[i]!;
+        s.ageSec += dt;
+        if (s.ageSec < s.durationSec) {
+          this.meleeSlashes[write++] = s;
+        }
+      }
+      this.meleeSlashes.length = write;
+    }
+
+    if (this.skyBeams.length > 0) {
+      let write = 0;
+      for (let i = 0; i < this.skyBeams.length; i++) {
+        const b = this.skyBeams[i]!;
+        b.ageSec += dt;
+        if (b.ageSec < b.durationSec) {
+          this.skyBeams[write++] = b;
+        }
+      }
+      this.skyBeams.length = write;
+    }
+
     if (this.floatingTexts.length > 0) {
       let write = 0;
       for (let i = 0; i < this.floatingTexts.length; i++) {
@@ -2814,6 +3991,14 @@ export class GameSimulation {
     });
   }
 
+  public injectEnemyProjectileForTest(proj: Omit<EnemyProjectile, 'id' | 'ageSec'>): void {
+    this.enemyProjectiles.push({
+      ...proj,
+      id: this.nextEntityId++,
+      ageSec: 0,
+    });
+  }
+
   public clearObstaclesForTest(): void {
     this.walls.length = 0;
     this.dividers.length = 0;
@@ -2824,8 +4009,14 @@ export class GameSimulation {
     this.frostWaves.length = 0;
     this.lightningBolts.length = 0;
     this.dashGhosts.length = 0;
+    this.meleeSlashes.length = 0;
+    this.hazardZones.length = 0;
+    this.alliedMinions.length = 0;
+    this.skyBeams.length = 0;
     this.pickups.length = 0;
     this.floatingTexts.length = 0;
+    this.whirlwindSec = 0;
+    this.whirlwindTickSec = 0;
     this.activeBossMeta = null;
     this.player.invulnSec = 0;
     this.spawnFrontier = Number.POSITIVE_INFINITY;
@@ -2871,6 +4062,8 @@ export class GameSimulation {
     ab.lightningCd = this.lightningCd;
     ab.lightningMaxCd = this.lightningMaxCd;
     ab.frostSlowSec = this.frostSlowSec;
+    ab.whirlwindSec = this.whirlwindSec;
+    ab.activeMinions = this.alliedMinions.length;
     ab.killStreakForCharge = this.killStreakForCharge;
     ab.hasAegisShield = this.hasAegisShield;
     ab.hasPhoenixPact = this.hasPhoenixPact;
@@ -2958,6 +4151,10 @@ export class GameSimulation {
       frostWaves: [...this.frostWaves],
       lightningBolts: [...this.lightningBolts],
       dashGhosts: [...this.dashGhosts],
+      meleeSlashes: [...this.meleeSlashes],
+      hazardZones: [...this.hazardZones],
+      alliedMinions: [...this.alliedMinions],
+      skyBeams: [...this.skyBeams],
       pickups: [...this.pickups],
       floatingTexts: [...this.floatingTexts],
       orbitingOrbs: this.orbitingOrbs.map((o) => ({ ...o })),

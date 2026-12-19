@@ -1,5 +1,6 @@
 import type {
   AdventurerSkin,
+  AlliedMinion,
   ArenaPickup,
   BiomePalette,
   CreatureEntity,
@@ -10,11 +11,14 @@ import type {
   FireballProjectile,
   FloatingText,
   FrostNovaWave,
+  HazardZone,
   LightningBolt,
+  MeleeSlash,
   OrbitingOrb,
   PixelSpriteDefinition,
   RadialDivider,
   SimulationSnapshot,
+  SkyBeam,
   StageDefinition,
   WallExplosion,
   WallSegment,
@@ -496,6 +500,11 @@ export class CanvasRenderer {
 
     for (let i = 0; i < wallCount; i++) this.drawCurvedLandscapeWall(ctx, this.sortedWallsScratch[i]!, pal, snapshot.stage);
 
+    // Persistent ground hazard zones (Consecration, Blight Pool, Smoke Cloud, Molten Fissure)
+    for (let i = 0; i < snapshot.hazardZones.length; i++) {
+      this.drawHazardZone(ctx, snapshot.hazardZones[i]!);
+    }
+
     // Arena drops (gold coins, mana gems, heart drops) behind monsters
     this.drawPickups(ctx, snapshot.pickups, snapshot.worldAngle);
 
@@ -518,11 +527,18 @@ export class CanvasRenderer {
       this.drawCreature(ctx, this.sortedCreaturesScratch[i]!, isChilled, snapshot.worldAngle);
     }
 
+    // Allied summoned skeletons hunting monsters across the arena
+    for (let i = 0; i < snapshot.alliedMinions.length; i++) {
+      this.drawAlliedMinion(ctx, snapshot.alliedMinions[i]!, snapshot.worldAngle);
+    }
+
     for (let i = 0; i < snapshot.frostWaves.length; i++) this.drawFrostNova(ctx, snapshot.frostWaves[i]!);
     for (let i = 0; i < snapshot.explosions.length; i++) this.drawWallExplosion(ctx, snapshot.explosions[i]!);
     for (let i = 0; i < snapshot.enemyProjectiles.length; i++) this.drawEnemyProjectile(ctx, snapshot.enemyProjectiles[i]!);
     for (let i = 0; i < snapshot.fireballs.length; i++) this.drawFireball(ctx, snapshot.fireballs[i]!);
     for (let i = 0; i < snapshot.lightningBolts.length; i++) this.drawLightningBolt(ctx, snapshot.lightningBolts[i]!);
+    for (let i = 0; i < snapshot.meleeSlashes.length; i++) this.drawMeleeSlash(ctx, snapshot.meleeSlashes[i]!);
+    for (let i = 0; i < snapshot.skyBeams.length; i++) this.drawSkyBeam(ctx, snapshot.skyBeams[i]!, snapshot.worldAngle);
 
     this.drawCircularCentralHub(ctx, snapshot.stage, pal, snapshot.beatPulse);
     for (let i = 0; i < snapshot.dashGhosts.length; i++) {
@@ -798,6 +814,11 @@ export class CanvasRenderer {
       ctx.fill();
     }
 
+    // Pyro Berserker blazing spinning Whirlwind cyclone & orbiting molten greataxes
+    if (snapshot.abilities.whirlwindSec > 0) {
+      this.drawWhirlwindAura(ctx, sz);
+    }
+
     // Soft grounded shadow under feet
     ctx.beginPath();
     ctx.ellipse(0, sz * 0.36, sz * 0.34, sz * 0.12, 0, 0, TWO_PI);
@@ -818,6 +839,49 @@ export class CanvasRenderer {
       ctx.scale(-1, 1);
     }
     ctx.drawImage(sprite, -sz * 0.5, -sz * 0.5, sz, sz);
+    ctx.restore();
+  }
+
+  private drawWhirlwindAura(ctx: CanvasRenderingContext2D, sz: number): void {
+    const spin = this.animClock * 18.5;
+    const outerR = Math.max(18, sz * 1.15);
+    const innerR = Math.max(12, sz * 0.78);
+    ctx.save();
+    ctx.rotate(spin);
+
+    // Dual sweeping flame vortex arcs
+    for (let k = 0; k < 2; k++) {
+      const baseA = k * Math.PI;
+      ctx.beginPath();
+      ctx.arc(0, 0, outerR, baseA, baseA + Math.PI * 0.82);
+      ctx.strokeStyle = 'rgba(255, 72, 24, 0.72)';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, innerR, baseA + 0.15, baseA + Math.PI * 0.72);
+      ctx.strokeStyle = 'rgba(255, 214, 72, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Orbiting blazing molten greataxe head on opposite sides
+      ctx.save();
+      ctx.rotate(baseA);
+      ctx.fillStyle = '#4f3322';
+      ctx.fillRect(sz * 0.34, -1.8, sz * 0.56, 3.6);
+      ctx.fillStyle = '#ff441f';
+      ctx.beginPath();
+      ctx.moveTo(sz * 0.74, -10);
+      ctx.lineTo(sz * 1.18, -14);
+      ctx.lineTo(sz * 1.24, 0);
+      ctx.lineTo(sz * 1.18, 14);
+      ctx.lineTo(sz * 0.74, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffe97a';
+      ctx.fillRect(sz * 1.04, -11, 3.5, 22);
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -993,6 +1057,136 @@ export class CanvasRenderer {
     const cosA = Math.cos(fb.angle), sinA = Math.sin(fb.angle);
     const theme = FIRE_THEMES[fb.element];
     const evolved = Boolean(fb.evolved);
+    const style = fb.style ?? 'fireball';
+
+    // 1) Shadow Rogue spinning silver-violet throwing dagger
+    if (style === 'dagger') {
+      ctx.save();
+      ctx.translate(cosA * fb.distance, sinA * fb.distance);
+      // Faint shadow-violet motion trail behind dagger
+      for (let i = 1; i <= 3; i++) {
+        const back = i * 7;
+        ctx.fillStyle = i === 1 ? '#e2a8ff' : '#8a3dff';
+        ctx.globalAlpha = (1 - i / 4) * 0.6;
+        ctx.fillRect(-cosA * back - 3, -sinA * back - 3, 6, 6);
+      }
+      ctx.globalAlpha = 1;
+      ctx.rotate(fb.angle + fb.ageSec * 22);
+      // 4-point spinning assassin shuriken/dagger cross
+      ctx.fillStyle = '#1d102b';
+      ctx.fillRect(-10, -3.5, 20, 7);
+      ctx.fillRect(-3.5, -10, 7, 20);
+      ctx.fillStyle = evolved ? '#ffe875' : '#e6e8f5';
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(2, -3.5);
+      ctx.lineTo(-10, 0);
+      ctx.lineTo(2, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#c56bff';
+      ctx.fillRect(-3, -3, 6, 6);
+      ctx.restore();
+      return;
+    }
+
+    // 2) Frost Necromancer piercing ivory & frost-cyan Bone Lance
+    if (style === 'bone_lance') {
+      ctx.save();
+      ctx.translate(cosA * fb.distance, sinA * fb.distance);
+      ctx.rotate(fb.angle);
+      // Icy soul wake
+      for (let i = 1; i <= 4; i++) {
+        const s = Math.max(2, 8 - i * 1.5);
+        ctx.fillStyle = i % 2 === 0 ? '#a8f8ff' : '#25c8f0';
+        ctx.globalAlpha = (1 - i / 5) * 0.72;
+        ctx.fillRect(-i * 8 - s * 0.5, -s * 0.5, s, s);
+      }
+      ctx.globalAlpha = 1;
+      // Dark outline
+      ctx.fillStyle = '#091f2b';
+      ctx.fillRect(-15, -4, 30, 8);
+      // Ivory bone spear shaft
+      ctx.fillStyle = '#eef5f7';
+      ctx.fillRect(-13, -2, 20, 4);
+      // Glowing frost-cyan spearhead
+      ctx.fillStyle = evolved ? '#fff282' : '#6cf2ff';
+      ctx.beginPath();
+      ctx.moveTo(18, 0);
+      ctx.lineTo(5, -6);
+      ctx.lineTo(8, 0);
+      ctx.lineTo(5, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(6, -1.5, 8, 3);
+      ctx.restore();
+      return;
+    }
+
+    // 3) Sun Paladin / Pyro Berserker sweeping crescent melee shockwave blade
+    if (style === 'axe_wave') {
+      const isGold = fb.element === 'gold';
+      const outerCol = isGold ? '#ffcf38' : '#ff471a';
+      const coreCol = isGold ? '#fffbe0' : '#ffe678';
+      const waveR = evolved ? 24 : 18;
+      ctx.save();
+      ctx.translate(cosA * fb.distance, sinA * fb.distance);
+      ctx.rotate(fb.angle);
+      ctx.beginPath();
+      ctx.arc(-6, 0, waveR, -Math.PI * 0.44, Math.PI * 0.44);
+      ctx.strokeStyle = outerCol;
+      ctx.lineWidth = evolved ? 10 : 7.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(-4, 0, Math.max(4, waveR - 2), -Math.PI * 0.36, Math.PI * 0.36);
+      ctx.strokeStyle = coreCol;
+      ctx.lineWidth = evolved ? 4.5 : 3.2;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // 4) Elder Witch piercing emerald Venom Bolt
+    if (style === 'venom_bolt') {
+      ctx.save();
+      for (let i = 1; i <= 5; i++) {
+        const r = fb.distance - i * 7.2;
+        if (r < this.config.coreRadius) continue;
+        const t = 1 - i / 6;
+        const sz = Math.max(2.5, t * (evolved ? 11 : 7.5));
+        const wob = Math.sin(fb.ageSec * 38 + i * 1.9) * 3.5;
+        ctx.fillStyle = i <= 2 ? '#c4ff78' : '#25c946';
+        ctx.globalAlpha = t * 0.84;
+        ctx.fillRect(cosA * r - sinA * wob - sz * 0.5, sinA * r + cosA * wob - sz * 0.5, sz, sz);
+      }
+      ctx.globalAlpha = 1;
+      ctx.translate(cosA * fb.distance, sinA * fb.distance);
+      ctx.rotate(fb.angle);
+      ctx.beginPath();
+      ctx.arc(0, 0, evolved ? 14 : 10, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(72, 235, 96, 0.32)';
+      ctx.fill();
+      // Pointed emerald hex-needle core
+      ctx.fillStyle = '#0c3012';
+      ctx.fillRect(-10, -4.5, 22, 9);
+      ctx.fillStyle = '#40e85c';
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(-8, -5);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-8, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#e8ff9c';
+      ctx.fillRect(-3, -2, 11, 4);
+      ctx.restore();
+      return;
+    }
+
+    // 5) Classic Master Wizard Fireball (unchanged)
     const trailSteps = evolved ? 8 : 5;
     const trailSpacing = evolved ? 7.6 : 8.5;
     const maxTrailSz = evolved ? 13 : 9;
@@ -1026,7 +1220,7 @@ export class CanvasRenderer {
       // Meteor Cataclysm: blazing 38×38 golden-halo meteor
       const pulse = 1 + Math.sin(fb.ageSec * 30) * 0.09;
       ctx.beginPath();
-      ctx.arc(0, 0, 21.5 * pulse, 0, TWO_PI);
+      ctx.arc(0, 0, Math.max(4, 21.5 * pulse), 0, TWO_PI);
       ctx.fillStyle = 'rgba(255, 196, 48, 0.34)';
       ctx.fill();
       ctx.strokeStyle = '#ffd84d';
@@ -1042,6 +1236,375 @@ export class CanvasRenderer {
     } else {
       ctx.drawImage(sprite, -14, -14, 28, 28);
     }
+    ctx.restore();
+  }
+
+  private drawHazardZone(ctx: CanvasRenderingContext2D, zone: HazardZone): void {
+    const dur = Math.max(0.1, zone.maxAgeSec);
+    const remainRatio = Math.max(0, Math.min(1, 1 - zone.ageSec / dur));
+    const fade = remainRatio < 0.2 ? remainRatio / 0.2 : 1;
+    const pulse = 0.85 + Math.sin(this.animClock * 7.5 + zone.id) * 0.15;
+    const r = Math.max(10, zone.radius);
+    const isRing = Boolean(zone.fullRing) || zone.distance <= 0.5;
+    const zx = isRing ? 0 : Math.cos(zone.angle) * zone.distance;
+    const zy = isRing ? 0 : Math.sin(zone.angle) * zone.distance;
+
+    ctx.save();
+    ctx.translate(zx, zy);
+
+    if (zone.kind === 'consecration') {
+      // Sun Paladin hallowed radiant gold ring with rotating holy rune cross
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fillStyle = `rgba(255, 212, 74, ${(0.14 * fade * pulse).toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 224, 102, ${(0.82 * fade).toFixed(3)})`;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(6, r * 0.72), 0, TWO_PI);
+      ctx.strokeStyle = `rgba(255, 248, 204, ${(0.5 * fade).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Rotating 8-point sunburst sigil spokes
+      ctx.rotate(this.animClock * 0.55);
+      ctx.strokeStyle = `rgba(255, 232, 128, ${(0.42 * fade).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TWO_PI;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 0.42, Math.sin(a) * r * 0.42);
+        ctx.lineTo(Math.cos(a) * r * 0.94, Math.sin(a) * r * 0.94);
+        ctx.stroke();
+      }
+    } else if (zone.kind === 'blight_pool') {
+      // Elder Witch bubbling toxic emerald cauldron pool
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fillStyle = `rgba(38, 196, 68, ${(0.22 * fade * pulse).toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(128, 255, 112, ${(0.78 * fade).toFixed(3)})`;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Bubbling toxic spore blisters
+      for (let i = 0; i < 6; i++) {
+        const a = i * 1.05 + this.animClock * 0.8;
+        const br = r * (0.28 + ((i * 19) % 55) / 100);
+        const bubR = Math.max(2, (3.2 + Math.sin(this.animClock * 6 + i * 2) * 1.8) * fade);
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * br, Math.sin(a) * br, bubR, 0, TWO_PI);
+        ctx.fillStyle = `rgba(196, 255, 128, ${(0.75 * fade).toFixed(3)})`;
+        ctx.fill();
+      }
+    } else if (zone.kind === 'smoke_cloud') {
+      // Shadow Rogue swirling violet-black assassin smoke bomb
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fillStyle = `rgba(36, 18, 56, ${(0.44 * fade).toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(186, 108, 255, ${(0.68 * fade * pulse).toFixed(3)})`;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * TWO_PI + this.animClock * 1.4;
+        const puffR = Math.max(4, r * 0.36);
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * r * 0.42, Math.sin(a) * r * 0.42, puffR, 0, TWO_PI);
+        ctx.fillStyle = `rgba(116, 52, 184, ${(0.24 * fade).toFixed(3)})`;
+        ctx.fill();
+      }
+    } else {
+      // Pyro Berserker burning molten fissure crater
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fillStyle = `rgba(235, 58, 18, ${(0.24 * fade * pulse).toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 152, 46, ${(0.82 * fade).toFixed(3)})`;
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+
+      // Jagged glowing lava cracks
+      ctx.strokeStyle = `rgba(255, 224, 92, ${(0.8 * fade).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * TWO_PI + zone.id;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a + 0.14) * r * 0.45, Math.sin(a + 0.14) * r * 0.45);
+        ctx.lineTo(Math.cos(a - 0.08) * r * 0.88, Math.sin(a - 0.08) * r * 0.88);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawAlliedMinion(ctx: CanvasRenderingContext2D, minion: AlliedMinion, worldAngle: number): void {
+    const mx = Math.cos(minion.angle) * minion.distance;
+    const my = Math.sin(minion.angle) * minion.distance;
+    const bob = Math.sin(minion.animTime * 9) * 2.2;
+    const remainRatio = Math.max(0, Math.min(1, 1 - minion.ageSec / Math.max(0.2, minion.maxAgeSec)));
+    const fade = remainRatio < 0.15 ? remainRatio / 0.15 : 1;
+
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(-worldAngle);
+    ctx.globalAlpha = fade;
+
+    // Distinct bright cyan friendly ring beneath the summoned skeleton so it never blends with enemies
+    ctx.beginPath();
+    ctx.arc(0, 4, 15, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(42, 226, 255, 0.24)';
+    ctx.fill();
+    ctx.strokeStyle = minion.evolved ? '#ffe875' : '#6cf4ff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 64-bit style Frost Skeleton Warrior sprite
+    ctx.translate(0, bob);
+    // Tattered frost cloak
+    ctx.fillStyle = '#0f3c54';
+    ctx.fillRect(-7, -2, 14, 12);
+    ctx.fillStyle = '#2596be';
+    ctx.fillRect(-5, 0, 10, 8);
+    // Bone ribcage
+    ctx.fillStyle = '#e8f5fa';
+    ctx.fillRect(-4, -1, 8, 2);
+    ctx.fillRect(-3, 2, 6, 2);
+    // Skull with blazing ice-cyan necromancy eyes
+    ctx.fillStyle = '#12222b';
+    ctx.fillRect(-6, -12, 12, 10);
+    ctx.fillStyle = '#eef8fc';
+    ctx.fillRect(-5, -11, 10, 8);
+    ctx.fillStyle = '#3ef5ff';
+    ctx.fillRect(-3.5, -8.5, 2.5, 2.5);
+    ctx.fillRect(1.2, -8.5, 2.5, 2.5);
+    // Glowing cyan soul-sword swinging on the right hand
+    const swing = Math.sin(minion.animTime * 11) * 0.45;
+    ctx.save();
+    ctx.translate(7, 1);
+    ctx.rotate(-0.6 + swing);
+    ctx.fillStyle = '#a8fbff';
+    ctx.fillRect(-1.5, -14, 3, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-0.5, -13, 1.5, 11);
+    ctx.fillStyle = '#ffd85c';
+    ctx.fillRect(-4, -2, 8, 2.5);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  private drawMeleeSlash(ctx: CanvasRenderingContext2D, slash: MeleeSlash): void {
+    const dur = Math.max(0.05, slash.durationSec);
+    const p = Math.min(1, Math.max(0, slash.ageSec / dur));
+    const fade = 1 - p;
+    const innerR = Math.max(8, slash.innerRadius);
+    const outerR = Math.max(innerR + 14, slash.outerRadius * (0.82 + p * 0.22));
+    const midR = (innerR + outerR) * 0.5;
+    const bandThickness = Math.max(8, outerR - innerR);
+    const isFullRing = slash.arcHalfWidth >= Math.PI * 0.95 || slash.style === 'leap_slam';
+
+    ctx.save();
+
+    // 360° melee ring styles (Whirlwind & Heroic Leap Slam)
+    if (isFullRing) {
+      const outerCol = slash.style === 'leap_slam' ? '#ff6b1a' : '#ff471a';
+      const coreCol = slash.style === 'leap_slam' ? '#fff3b0' : '#ffe875';
+      ctx.beginPath();
+      ctx.arc(0, 0, outerR, 0, TWO_PI);
+      ctx.strokeStyle = outerCol;
+      ctx.globalAlpha = fade * 0.84;
+      ctx.lineWidth = Math.max(3, (slash.style === 'leap_slam' ? 16 : 12) * fade);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(8, outerR - 10), 0, TWO_PI);
+      ctx.strokeStyle = coreCol;
+      ctx.globalAlpha = fade * 0.92;
+      ctx.lineWidth = Math.max(2, 5 * fade);
+      ctx.stroke();
+
+      // Radial ember / shockwave shards
+      const spokes = slash.style === 'leap_slam' ? 12 : 8;
+      for (let i = 0; i < spokes; i++) {
+        const a = (i / spokes) * TWO_PI + p * 1.4;
+        const sx = Math.cos(a) * outerR;
+        const sy = Math.sin(a) * outerR;
+        const sz = Math.max(3, 9 * fade);
+        ctx.fillStyle = coreCol;
+        ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Directional radial melee weapon sweep arc centered on the circular arena (matches executeMeleeArc hitbox!)
+    const dir = slash.flipped ? -1 : 1;
+    const halfArc = Math.min(Math.PI * 0.92, Math.max(0.32, slash.arcHalfWidth));
+    const startA = slash.angle - halfArc * dir;
+    const endA = slash.angle + halfArc * dir * (0.28 + p * 0.82);
+    const a0 = Math.min(startA, endA);
+    const a1 = Math.max(startA, endA);
+
+    let outerColor = '#ffcf38';
+    let midColor = '#fff099';
+    let coreColor = '#ffffff';
+    let edgeWidth = 18;
+    if (slash.style === 'greataxe') {
+      outerColor = '#ff3614';
+      midColor = '#ff942e';
+      coreColor = '#fff2a6';
+      edgeWidth = 24;
+    } else if (slash.style === 'twin_fang') {
+      outerColor = '#9f4dff';
+      midColor = '#e2a8ff';
+      coreColor = '#ffffff';
+      edgeWidth = 13;
+    } else if (slash.style === 'scythe') {
+      outerColor = '#1ec5e8';
+      midColor = '#8ff7ff';
+      coreColor = '#ffffff';
+      edgeWidth = 19;
+    } else if (slash.style === 'shield_bash') {
+      outerColor = '#ffbf29';
+      midColor = '#ffe985';
+      coreColor = '#ffffff';
+      edgeWidth = 22;
+    }
+
+    // Translucent annular weapon cleave sweep fill from innerR to outerR
+    ctx.beginPath();
+    ctx.arc(0, 0, midR, a0, a1);
+    ctx.strokeStyle = outerColor;
+    ctx.globalAlpha = fade * 0.28;
+    ctx.lineWidth = bandThickness;
+    ctx.lineCap = 'butt';
+    ctx.stroke();
+
+    // Outer weapon crescent blade rim
+    ctx.beginPath();
+    ctx.arc(0, 0, outerR, a0, a1);
+    ctx.strokeStyle = outerColor;
+    ctx.globalAlpha = fade * 0.92;
+    ctx.lineWidth = Math.max(3, edgeWidth * fade);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Inner bright steel/energy edge
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(8, outerR - 6), a0 + 0.04, Math.max(a0 + 0.06, a1 - 0.04));
+    ctx.strokeStyle = midColor;
+    ctx.globalAlpha = fade * 0.96;
+    ctx.lineWidth = Math.max(2, edgeWidth * 0.46 * fade);
+    ctx.stroke();
+
+    // Razor white leading glint
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(8, outerR - 2), a0 + 0.08, Math.max(a0 + 0.1, a1 - 0.08));
+    ctx.strokeStyle = coreColor;
+    ctx.globalAlpha = fade;
+    ctx.lineWidth = Math.max(1.5, 3.2 * fade);
+    ctx.stroke();
+
+    // Twin Fang renders a crisp criss-crossed second dagger arc
+    if (slash.style === 'twin_fang') {
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(10, midR), a0 - 0.1, a1 + 0.1);
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = fade * 0.85;
+      ctx.lineWidth = Math.max(2, 6 * fade);
+      ctx.stroke();
+    }
+
+    // Spark pixels flying off the slash arc edge
+    for (let i = 0; i < 6; i++) {
+      const t = i / 5;
+      const sa = a0 + (a1 - a0) * t;
+      const sr = outerR + 4 + p * 14 * ((i % 2) + 0.5);
+      const sz = Math.max(2.5, 6 * fade);
+      ctx.fillStyle = i % 2 === 0 ? coreColor : midColor;
+      ctx.globalAlpha = fade * 0.95;
+      ctx.fillRect(Math.cos(sa) * sr - sz * 0.5, Math.sin(sa) * sr - sz * 0.5, sz, sz);
+    }
+
+    ctx.restore();
+  }
+
+  private drawSkyBeam(ctx: CanvasRenderingContext2D, beam: SkyBeam, worldAngle: number): void {
+    const dur = Math.max(0.08, beam.durationSec);
+    const p = Math.min(1, Math.max(0, beam.ageSec / dur));
+    const fade = 1 - p;
+    const baseW = Math.max(14, beam.radius * 0.62);
+    const w = Math.max(6, baseW * (1 - p * 0.45));
+    const groundR = Math.max(10, beam.radius * (0.72 + p * 0.48));
+    const bx = Math.cos(beam.angle) * beam.distance;
+    const by = Math.sin(beam.angle) * beam.distance;
+
+    let outerCol = '#ffd84d';
+    let innerCol = '#fffbe0';
+    if (beam.kind === 'soul_hex') {
+      outerCol = '#3ce858';
+      innerCol = '#e6ffb0';
+    } else if (beam.kind === 'death_mark') {
+      outerCol = '#c842ff';
+      innerCol = '#ff85c8';
+    } else if (beam.kind === 'fissure_pillar') {
+      outerCol = '#ff4414';
+      innerCol = '#ffe675';
+    } else if (beam.element === 'cyan') {
+      outerCol = '#28d8f5';
+      innerCol = '#e8ffff';
+    }
+
+    ctx.save();
+    ctx.translate(bx, by);
+    // Keep vertical sky pillars strictly upright in screen space
+    ctx.rotate(-worldAngle);
+
+    // Ground impact ring
+    ctx.beginPath();
+    ctx.ellipse(0, 0, groundR, Math.max(4, groundR * 0.45), 0, 0, TWO_PI);
+    ctx.fillStyle = outerCol;
+    ctx.globalAlpha = fade * 0.35;
+    ctx.fill();
+    ctx.strokeStyle = innerCol;
+    ctx.globalAlpha = fade * 0.92;
+    ctx.lineWidth = Math.max(2, 4 * fade);
+    ctx.stroke();
+
+    // Vertical beam column descending from the heavens
+    const colH = 260;
+    ctx.fillStyle = outerCol;
+    ctx.globalAlpha = fade * 0.65;
+    ctx.fillRect(-w * 0.5, -colH, w, colH);
+
+    ctx.fillStyle = innerCol;
+    ctx.globalAlpha = fade * 0.95;
+    ctx.fillRect(-w * 0.22, -colH, w * 0.44, colH);
+
+    // Signature emblem crest at impact point
+    if (beam.kind === 'judgment') {
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = fade;
+      ctx.fillRect(-4, -36, 8, 36);
+      ctx.fillRect(-16, -26, 32, 7);
+    } else if (beam.kind === 'death_mark') {
+      ctx.strokeStyle = '#ff4d94';
+      ctx.lineWidth = Math.max(2.5, 5 * fade);
+      ctx.globalAlpha = fade;
+      ctx.beginPath();
+      ctx.moveTo(-16, -28);
+      ctx.lineTo(16, 4);
+      ctx.moveTo(16, -28);
+      ctx.lineTo(-16, 4);
+      ctx.stroke();
+    }
+
     ctx.restore();
   }
 

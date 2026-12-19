@@ -90,10 +90,29 @@ export interface BoonDefinition {
   requires?: readonly BoonRequirement[];
 }
 
+export type HeroRole =
+  | 'Caster'
+  | 'Warlock'
+  | 'Melee Tank'
+  | 'Assassin'
+  | 'Melee Bruiser'
+  | 'Summoner';
+
+export type HeroAbilityKind = 'projectile' | 'melee' | 'zone' | 'summon' | 'movement' | 'burst';
+
+export interface HeroAbilitySlotInfo {
+  readonly key: 'SPC' | 'Q' | 'E' | 'R';
+  readonly name: string;
+  readonly shortDesc: string;
+  readonly kind: HeroAbilityKind;
+  readonly accent: string;
+}
+
 export interface HeroClassDefinition {
   id: AdventurerSkin;
   name: string;
   title: string;
+  role: HeroRole;
   passiveName: string;
   passiveDesc: string;
   element: FireballElement;
@@ -115,6 +134,12 @@ export interface HeroClassDefinition {
   killsPerCharge: number;
   startsWithAegis: boolean;
   goldBonusMul: number;
+  abilities: readonly [
+    HeroAbilitySlotInfo,
+    HeroAbilitySlotInfo,
+    HeroAbilitySlotInfo,
+    HeroAbilitySlotInfo,
+  ];
 }
 
 export interface MetaRunModifiers {
@@ -179,10 +204,85 @@ export interface AbilityState {
   lightningCd: number;
   lightningMaxCd: number;
   frostSlowSec: number;
+  whirlwindSec: number;
+  activeMinions: number;
   killStreakForCharge: number;
   hasAegisShield: boolean;
   hasPhoenixPact: boolean;
 }
+
+export type MeleeSlashStyle =
+  | 'sunblade'
+  | 'greataxe'
+  | 'twin_fang'
+  | 'scythe'
+  | 'shield_bash'
+  | 'leap_slam';
+
+export interface MeleeSlash {
+  id: number;
+  angle: number;
+  innerRadius: number;
+  outerRadius: number;
+  arcHalfWidth: number;
+  style: MeleeSlashStyle;
+  element: FireballElement;
+  ageSec: number;
+  durationSec: number;
+  flipped?: boolean;
+  evolved?: boolean;
+}
+
+export type HazardZoneKind = 'blight_pool' | 'consecration' | 'smoke_cloud' | 'fissure';
+
+export interface HazardZone {
+  id: number;
+  angle: number;
+  distance: number;
+  radius: number;
+  fullRing?: boolean;
+  kind: HazardZoneKind;
+  element: FireballElement;
+  ageSec: number;
+  maxAgeSec: number;
+  tickTimerSec: number;
+  tickIntervalSec: number;
+  damagePerTick: number;
+  slows: boolean;
+  dissolvesProjectiles: boolean;
+  appliesPoison?: boolean;
+}
+
+export interface AlliedMinion {
+  id: number;
+  kind: 'frost_skeleton';
+  angle: number;
+  distance: number;
+  speed: number;
+  hp: number;
+  maxHp: number;
+  ageSec: number;
+  maxAgeSec: number;
+  animTime: number;
+  attackCd: number;
+  element: FireballElement;
+  evolved?: boolean;
+}
+
+export type SkyBeamKind = 'judgment' | 'soul_hex' | 'death_mark' | 'fissure_pillar';
+
+export interface SkyBeam {
+  id: number;
+  angle: number;
+  distance: number;
+  radius: number;
+  kind: SkyBeamKind;
+  element: FireballElement;
+  ageSec: number;
+  durationSec: number;
+}
+
+export type ProjectileStyle = 'fireball' | 'venom_bolt' | 'dagger' | 'bone_lance' | 'axe_wave';
 
 export interface FrostNovaWave {
   id: number;
@@ -469,6 +569,20 @@ export interface FireballProjectile {
   angularHalfWidth: number;
   /** Elemental color theme */
   element: FireballElement;
+  /** Visual & behavioral style per hero class */
+  style?: ProjectileStyle;
+  /** Remaining enemy pierces before expiring (0 = explodes on first hit) */
+  pierceLeft?: number;
+  /** IDs of creatures already hit by this piercing projectile */
+  hitCreatureIds?: number[];
+  /** Optional damage override for light daggers / heavy lances */
+  damageOverride?: number;
+  /** Optional bonus crit chance (e.g. Rogue daggers) */
+  bonusCritChance?: number;
+  /** True when projectile should not deal wide AoE splash on hit */
+  noSplash?: boolean;
+  /** Optional max travel range (e.g. short melee shockwave) */
+  maxDistance?: number;
   /** True when Meteor Cataclysm evolution is active */
   evolved?: boolean;
   /** Animation phase accumulator */
@@ -528,10 +642,10 @@ export interface PlayerState {
 export type EngineEvent =
   | { type: 'run_started'; biomeId: string; stageId: string; seed: number }
   | { type: 'wall_passed'; count: number }
-  | { type: 'fireball_cast'; remainingCharges: number }
-  | { type: 'frost_nova_cast'; shatteredCount: number }
-  | { type: 'dash_cast'; slainCount: number }
-  | { type: 'lightning_cast'; chainedCount: number }
+  | { type: 'fireball_cast'; remainingCharges: number; skin?: AdventurerSkin }
+  | { type: 'frost_nova_cast'; shatteredCount: number; skin?: AdventurerSkin }
+  | { type: 'dash_cast'; slainCount: number; skin?: AdventurerSkin }
+  | { type: 'lightning_cast'; chainedCount: number; skin?: AdventurerSkin }
   | { type: 'enemy_shot'; kind: EnemyProjectileKind }
   | { type: 'wall_destroyed'; sector: number; distance: number; remainingCharges: number }
   | { type: 'creature_slain'; kind: CreatureKind; distance: number; remainingCharges: number; isCrit?: boolean }
@@ -623,6 +737,10 @@ export interface SimulationSnapshot {
   frostWaves: readonly FrostNovaWave[];
   lightningBolts: readonly LightningBolt[];
   dashGhosts: readonly DashAfterimage[];
+  meleeSlashes: readonly MeleeSlash[];
+  hazardZones: readonly HazardZone[];
+  alliedMinions: readonly AlliedMinion[];
+  skyBeams: readonly SkyBeam[];
   pickups: readonly ArenaPickup[];
   floatingTexts: readonly FloatingText[];
   orbitingOrbs: readonly OrbitingOrb[];

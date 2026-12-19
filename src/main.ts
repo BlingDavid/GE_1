@@ -190,6 +190,18 @@ function bootstrap(): void {
   const dashStatus = requireEl<HTMLElement>('dash-status');
   const btnLightning = requireEl<HTMLButtonElement>('btn-lightning');
   const lightningStatus = requireEl<HTMLElement>('lightning-status');
+  const spellNameEls: readonly [HTMLElement, HTMLElement, HTMLElement, HTMLElement] = [
+    requireEl<HTMLElement>('spell-name-0'),
+    requireEl<HTMLElement>('spell-name-1'),
+    requireEl<HTMLElement>('spell-name-2'),
+    requireEl<HTMLElement>('spell-name-3'),
+  ];
+  const spellBtnEls: readonly [HTMLButtonElement, HTMLButtonElement, HTMLButtonElement, HTMLButtonElement] = [
+    btnFireball,
+    btnFrostNova,
+    btnDash,
+    btnLightning,
+  ];
 
   // Telemetry & Toasts
   const perfPill = requireEl<HTMLElement>('perf-pill');
@@ -232,6 +244,7 @@ function bootstrap(): void {
   const armoryGrid = requireEl<HTMLElement>('armory-grid');
   const bestiaryProgress = requireEl<HTMLElement>('bestiary-progress');
   const bestiaryGrid = requireEl<HTMLElement>('bestiary-grid');
+  const grimoireClasses = requireEl<HTMLElement>('grimoire-classes');
   const grimoireEvolutions = requireEl<HTMLElement>('grimoire-evolutions');
   const lifeRuns = requireEl<HTMLElement>('life-runs');
   const lifeKills = requireEl<HTMLElement>('life-kills');
@@ -322,6 +335,7 @@ function bootstrap(): void {
   const biomeThumbCache = new Map<string, string>();
   let lastAccent = '';
   let lastElementClass: FireballElement | null = null;
+  let lastAbilityBarSkin: AdventurerSkin | null = null;
   let toastTimeout: number | null = null;
   let showPerf = true;
 
@@ -647,21 +661,23 @@ function bootstrap(): void {
       biomeToast.classList.add('hidden');
     } else if (event.type === 'stage_changed') {
       const isSiege = event.biomeId === 'monster_siege';
+      const primaryName = getHeroClass(selectedSkin).abilities[0].name;
       if (isSiege) {
         const waveNum = event.waveNumber ?? event.stageIndex + 1;
         const tier = event.siegeTier ?? 1;
         const isNewEra = waveNum > 1 && (waveNum - 1) % 5 === 0;
         const kicker = isNewEra
           ? `WAVE ${waveNum} · TIER ${tier} ${getSiegeTierTitle(tier).toUpperCase()}!`
-          : `WAVE ${waveNum} · +1 FIREBALL`;
+          : `WAVE ${waveNum} · +1 ${primaryName}`;
         showBanner(kicker, event.stageName);
       } else {
-        showBanner(`STAGE ${event.stageIndex + 1} / 5 · +1 FIREBALL`, event.stageName);
+        showBanner(`STAGE ${event.stageIndex + 1} / 5 · +1 ${primaryName}`, event.stageName);
       }
     } else if (event.type === 'biome_changed') {
       const next = LANDSCAPE_BIOMES.find((b) => b.id === event.toBiomeId);
       if (next) {
-        showBanner(`NEW REALM · ${next.difficultyLabel.toUpperCase()} · +2 FIREBALLS`, next.name);
+        const primaryName = getHeroClass(selectedSkin).abilities[0].name;
+        showBanner(`NEW REALM · ${next.difficultyLabel.toUpperCase()} · +2 ${primaryName}`, next.name);
       }
     } else if (event.type === 'boss_spawned') {
       showBanner(`WAVE ${event.waveNumber} SIEGE BOSS`, `${event.boss.name} · ${event.boss.title}`);
@@ -835,8 +851,31 @@ function bootstrap(): void {
     }
     hudAbilities.classList.toggle('witchfire', snapshot.player.skin === 'elder_witch');
 
+    if (snapshot.player.skin !== lastAbilityBarSkin) {
+      lastAbilityBarSkin = snapshot.player.skin;
+      for (let i = 0; i < 4; i++) {
+        const ab = heroDef.abilities[i]!;
+        spellNameEls[i]!.textContent = ab.name;
+        spellBtnEls[i]!.title = `${ab.name} (${ab.key}) — ${ab.shortDesc}`;
+        spellBtnEls[i]!.style.setProperty('--spell-accent', ab.accent);
+      }
+    }
+
     renderFireballPips(snapshot.abilities.fireballCharges, snapshot.abilities.maxFireballCharges);
     syncCooldownBtn(btnFrostNova, frostStatus, snapshot.abilities.frostNovaCd, snapshot.abilities.frostNovaMaxCd);
+    if (snapshot.abilities.whirlwindSec > 0.05) {
+      frostStatus.textContent = `SPIN ${snapshot.abilities.whirlwindSec.toFixed(1)}s`;
+      frostStatus.classList.add('active-buff');
+    } else if (
+      snapshot.player.skin === 'frost_necromancer' &&
+      snapshot.abilities.activeMinions > 0 &&
+      snapshot.abilities.frostNovaCd > 0.05
+    ) {
+      frostStatus.textContent = `${snapshot.abilities.activeMinions}★ · ${snapshot.abilities.frostNovaCd.toFixed(1)}s`;
+      frostStatus.classList.add('active-buff');
+    } else {
+      frostStatus.classList.remove('active-buff');
+    }
     syncCooldownBtn(btnDash, dashStatus, snapshot.abilities.dashCd, snapshot.abilities.dashMaxCd);
     syncCooldownBtn(btnLightning, lightningStatus, snapshot.abilities.lightningCd, snapshot.abilities.lightningMaxCd);
 
@@ -1021,17 +1060,29 @@ function bootstrap(): void {
       const ident = document.createElement('div');
       ident.className = 'hero-card-ident';
       ident.innerHTML = `
-        <span class="hero-name">${hero.name}</span>
+        <span class="hero-name-row">
+          <span class="hero-name">${hero.name}</span>
+          <span class="hero-role-badge">${hero.role}</span>
+        </span>
         <span class="hero-role">${hero.title}</span>
         <span class="hero-mini-stats">
           <span>♥ ${hero.baseMaxHp}</span>
-          <span>🔥 ${hero.baseMaxFireballs}</span>
+          <span>⚡ ${hero.baseMaxFireballs}</span>
           <span>✦ ${Math.round(hero.critChance * 100)}%</span>
         </span>
       `;
 
       top.appendChild(spriteFrame);
       top.appendChild(ident);
+
+      const kitStrip = document.createElement('div');
+      kitStrip.className = 'hero-kit-strip';
+      kitStrip.innerHTML = hero.abilities
+        .map(
+          (ab) =>
+            `<span class="hero-kit-chip" style="--kit-accent:${ab.accent}" title="${ab.name} (${ab.key}): ${ab.shortDesc}"><kbd>${ab.key}</kbd>${ab.name}</span>`,
+        )
+        .join('');
 
       const passive = document.createElement('p');
       passive.className = 'hero-passive';
@@ -1071,6 +1122,7 @@ function bootstrap(): void {
       }
 
       card.appendChild(top);
+      card.appendChild(kitStrip);
       card.appendChild(passive);
       card.appendChild(actionBtn);
       skinButtonsContainer.appendChild(card);
@@ -1270,6 +1322,53 @@ function bootstrap(): void {
   };
 
   const renderGrimoire = (): void => {
+    grimoireClasses.innerHTML = '';
+    for (const hero of HERO_CLASSES) {
+      const card = document.createElement('div');
+      card.className = 'grimoire-class-card';
+      card.style.setProperty('--hero-accent', hero.accent);
+
+      const head = document.createElement('div');
+      head.className = 'grimoire-class-head';
+      const portrait = createPixelPreviewCanvas(
+        previewSprites.getFrame('run0', hero.id),
+        48,
+        'grimoire-class-sprite',
+        hero.name,
+      );
+      const meta = document.createElement('div');
+      meta.className = 'grimoire-class-meta';
+      meta.innerHTML = `
+        <div class="grimoire-class-title-row">
+          <strong class="grimoire-class-name">${hero.name}</strong>
+          <span class="hero-role-badge">${hero.role}</span>
+        </div>
+        <span class="grimoire-class-passive"><strong>${hero.passiveName}:</strong> ${hero.passiveDesc}</span>
+      `;
+      head.appendChild(portrait);
+      head.appendChild(meta);
+
+      const list = document.createElement('div');
+      list.className = 'grimoire-class-skills';
+      list.innerHTML = hero.abilities
+        .map(
+          (ab) => `
+            <div class="grimoire-skill-row" style="--kit-accent:${ab.accent}">
+              <kbd class="grimoire-skill-key">${ab.key}</kbd>
+              <div class="grimoire-skill-body">
+                <strong class="grimoire-skill-name">${ab.name}</strong>
+                <span class="grimoire-skill-desc">${ab.shortDesc}</span>
+              </div>
+            </div>
+          `,
+        )
+        .join('');
+
+      card.appendChild(head);
+      card.appendChild(list);
+      grimoireClasses.appendChild(card);
+    }
+
     grimoireEvolutions.innerHTML = '';
     for (const evo of getEvolutionBoons()) {
       const card = document.createElement('div');

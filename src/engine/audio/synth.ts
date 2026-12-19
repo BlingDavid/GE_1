@@ -57,18 +57,77 @@ export class AudioSynth {
           [293.66, 369.99, 440].forEach((n, i) => this.tone('triangle', n, n, 0.06, 0.19, i * 0.05));
           break;
         case 'fireball_cast':
-          this.tone('sawtooth', 260, 740, 0.09, 0.16);
+          if (event.skin === 'sun_paladin') {
+            this.tone('sawtooth', 420, 175, 0.09, 0.14);
+            this.tone('triangle', 880, 1320, 0.055, 0.16, 0.02);
+          } else if (event.skin === 'pyro_berserker') {
+            this.tone('sawtooth', 190, 62, 0.13, 0.19);
+            this.tone('square', 310, 110, 0.06, 0.12, 0.02);
+          } else if (event.skin === 'shadow_rogue') {
+            this.tone('triangle', 1480, 520, 0.08, 0.09);
+            this.tone('sine', 1840, 740, 0.05, 0.08, 0.04);
+          } else if (event.skin === 'frost_necromancer') {
+            this.tone('triangle', 640, 260, 0.085, 0.16);
+            this.tone('sine', 1120, 1580, 0.045, 0.13, 0.02);
+          } else if (event.skin === 'elder_witch') {
+            this.tone('sawtooth', 320, 620, 0.075, 0.14);
+            this.tone('sine', 520, 280, 0.05, 0.13, 0.04);
+          } else {
+            this.tone('sawtooth', 260, 740, 0.09, 0.16);
+          }
           break;
         case 'frost_nova_cast':
-          this.tone('sine', 920, 340, 0.1, 0.28);
-          this.tone('triangle', 1320, 660, 0.06, 0.22, 0.04);
+          if (event.skin === 'pyro_berserker') {
+            this.tone('sawtooth', 160, 280, 0.12, 0.28);
+            this.tone('sawtooth', 240, 120, 0.09, 0.24, 0.08);
+          } else if (event.skin === 'sun_paladin') {
+            [392, 587.33, 783.99].forEach((n, i) => this.tone('triangle', n, n * 1.01, 0.075, 0.28, i * 0.04));
+          } else if (event.skin === 'shadow_rogue') {
+            [1320, 1560, 1880].forEach((n, i) => this.tone('triangle', n, n * 0.45, 0.06, 0.09, i * 0.028));
+          } else if (event.skin === 'elder_witch') {
+            this.tone('sine', 220, 460, 0.09, 0.24);
+            this.tone('triangle', 380, 190, 0.07, 0.26, 0.06);
+          } else if (event.skin === 'frost_necromancer') {
+            [293.66, 349.23, 440, 587.33].forEach((n, i) => this.tone('sine', n, n * 0.96, 0.07, 0.24, i * 0.05));
+          } else {
+            this.tone('sine', 920, 340, 0.1, 0.28);
+            this.tone('triangle', 1320, 660, 0.06, 0.22, 0.04);
+          }
           break;
         case 'dash_cast':
-          this.tone('triangle', 420, 1180, 0.08, 0.12);
+          if (event.skin === 'pyro_berserker') {
+            this.tone('sawtooth', 240, 58, 0.14, 0.24);
+          } else if (event.skin === 'sun_paladin') {
+            this.tone('square', 340, 160, 0.09, 0.16);
+            this.tone('triangle', 660, 980, 0.06, 0.14, 0.03);
+          } else if (event.skin === 'shadow_rogue') {
+            this.tone('sine', 980, 320, 0.07, 0.11);
+            this.tone('triangle', 1580, 640, 0.06, 0.09, 0.05);
+          } else if (event.skin === 'frost_necromancer') {
+            this.tone('sine', 520, 880, 0.07, 0.18);
+          } else {
+            this.tone('triangle', 420, 1180, 0.08, 0.12);
+          }
           break;
         case 'lightning_cast':
-          this.tone('sawtooth', 1240, 220, 0.1, 0.14);
-          this.tone('square', 880, 1480, 0.06, 0.1, 0.05);
+          if (event.skin === 'sun_paladin') {
+            [523.25, 659.25, 783.99, 1046.5].forEach((n, i) =>
+              this.tone('triangle', n, n, 0.08, 0.24, i * 0.035),
+            );
+          } else if (event.skin === 'pyro_berserker') {
+            this.tone('sawtooth', 150, 44, 0.15, 0.3);
+            this.tone('square', 220, 72, 0.08, 0.22, 0.05);
+          } else if (event.skin === 'shadow_rogue') {
+            [1680, 1280, 1920, 960].forEach((n, i) => this.tone('sawtooth', n, n * 0.5, 0.065, 0.09, i * 0.03));
+          } else if (event.skin === 'elder_witch') {
+            [330, 392, 493.88].forEach((n, i) => this.tone('sawtooth', n, n * 0.85, 0.07, 0.2, i * 0.04));
+          } else if (event.skin === 'frost_necromancer') {
+            this.tone('sine', 740, 310, 0.09, 0.24);
+            this.tone('triangle', 1046.5, 523.25, 0.06, 0.22, 0.04);
+          } else {
+            this.tone('sawtooth', 1240, 220, 0.1, 0.14);
+            this.tone('square', 880, 1480, 0.06, 0.1, 0.05);
+          }
           break;
         case 'boon_picked':
           [392, 523.25, 659.25, 783.99].forEach((n, i) => this.tone('triangle', n, n, 0.065, 0.18, i * 0.045));

@@ -78,7 +78,7 @@
 
         <button id="btn-fireball" class="spell-btn spell-fire spell-arc-left" type="button" title="Fireball (Space / W / ↑ / 1)">
           <span class="spell-top">
-            <span class="spell-name">FIREBALL</span>
+            <span id="spell-name-0" class="spell-name">FIREBALL</span>
             <kbd class="spell-key">SPC</kbd>
           </span>
           <span class="spell-bottom">
@@ -90,7 +90,7 @@
 
         <button id="btn-frost-nova" class="spell-btn spell-frost spell-arc-left" type="button" title="Frost Nova — Shatter close monsters & chill all foes (Q / 2)">
           <span class="spell-top">
-            <span class="spell-name">FROST NOVA</span>
+            <span id="spell-name-1" class="spell-name">FROST NOVA</span>
             <kbd class="spell-key">Q</kbd>
           </span>
           <span id="frost-status" class="spell-status ready">READY</span>
@@ -99,7 +99,7 @@
 
         <button id="btn-dash" class="spell-btn spell-dash spell-arc-right" type="button" title="Arcane Dash — Phase-blink & slash through monsters (E / Shift / 3)">
           <span class="spell-top">
-            <span class="spell-name">DASH</span>
+            <span id="spell-name-2" class="spell-name">ARCANE DASH</span>
             <kbd class="spell-key">E</kbd>
           </span>
           <span id="dash-status" class="spell-status ready">READY</span>
@@ -108,7 +108,7 @@
 
         <button id="btn-lightning" class="spell-btn spell-storm spell-arc-right" type="button" title="Chain Lightning — Auto-chain bolts across 4+ monsters (R / 4)">
           <span class="spell-top">
-            <span class="spell-name">LIGHTNING</span>
+            <span id="spell-name-3" class="spell-name">LIGHTNING</span>
             <kbd class="spell-key">R</kbd>
           </span>
           <span id="lightning-status" class="spell-status ready">READY</span>
@@ -236,10 +236,10 @@
 
           <div class="controls-strip" aria-label="Controls">
             <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Steer</span>
-            <span><kbd>Space</kbd> Fireball</span>
-            <span><kbd>Q</kbd> Frost Nova</span>
-            <span><kbd>E</kbd> Dash</span>
-            <span><kbd>R</kbd> Lightning / Reroll</span>
+            <span><kbd>Space</kbd> Primary Skill</span>
+            <span><kbd>Q</kbd> Tactical Skill</span>
+            <span><kbd>E</kbd> Mobility Skill</span>
+            <span><kbd>R</kbd> Ultimate / Reroll</span>
             <span><kbd>B</kbd> AI · <kbd>P</kbd> Pause</span>
           </div>
         </div>
@@ -275,17 +275,13 @@
         <div id="panel-grimoire" class="hub-panel hidden" role="tabpanel" aria-labelledby="tab-btn-grimoire">
           <div class="panel-header-bar">
             <div>
-              <h2 class="panel-title">Arcane Grimoire &amp; Evolutions</h2>
-              <p class="panel-sub">Stack prerequisite Wave Upgrades to unlock Legendary Spell Evolutions mid-run.</p>
+              <h2 class="panel-title">Class Grimoire &amp; Spell Evolutions</h2>
+              <p class="panel-sub">Each Hero Class wields 4 distinct RPG abilities (SPC / Q / E / R) and unlocks 6 Legendary Evolutions.</p>
             </div>
-            <span class="selector-pill mono">6 EVOLUTIONS</span>
+            <span class="selector-pill mono">6 CLASSES · 24 SKILLS · 6 EVOLUTIONS</span>
           </div>
-          <div class="grimoire-spells-strip">
-            <div class="grimoire-spell-chip"><kbd>SPC</kbd> <strong>Fireball</strong> — High-splash arcane blast; refills via kills &amp; waves.</div>
-            <div class="grimoire-spell-chip"><kbd>Q</kbd> <strong>Frost Nova</strong> — Shatters close foes &amp; chills the arena.</div>
-            <div class="grimoire-spell-chip"><kbd>E</kbd> <strong>Arcane Dash</strong> — Invulnerable blink-slash through enemies.</div>
-            <div class="grimoire-spell-chip"><kbd>R</kbd> <strong>Chain Lightning</strong> — Arcs across 4+ targets with burst damage.</div>
-          </div>
+          <div id="grimoire-classes" class="grimoire-classes-grid"></div>
+          <div class="grimoire-section-divider">LEGENDARY SPELL EVOLUTIONS</div>
           <div id="grimoire-evolutions" class="grimoire-grid"></div>
         </div>
 
