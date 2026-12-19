@@ -529,6 +529,12 @@ export class AdventurerSpriteBank {
     }
     return sheet[frameKey];
   }
+
+  public precompileAll(): void {
+    for (const skin of ALL_ADVENTURER_SKINS) {
+      this.getFrame('hit', skin);
+    }
+  }
 }
 
 export function getAllCharacterSpriteDefinitions(): Record<string, PixelSpriteDefinition> {

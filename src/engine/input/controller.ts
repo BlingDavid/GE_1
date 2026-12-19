@@ -47,19 +47,32 @@ export class InputController {
     return { left, right };
   }
 
+  private isInteractiveTarget(target: EventTarget | null): boolean {
+    if (!target || typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) {
+      return false;
+    }
+    const tag = target.tagName;
+    return tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'A';
+  }
+
   private handleKeyDown = (event: KeyboardEvent): void => {
+    const interactive = this.isInteractiveTarget(event.target);
+
     if (
       event.code === 'ArrowLeft' ||
       event.code === 'ArrowRight' ||
       event.code === 'ArrowUp' ||
-      event.code === 'Space'
+      event.code === 'ArrowDown' ||
+      (event.code === 'Space' && !interactive)
     ) {
       event.preventDefault();
     }
 
     if (!event.repeat) {
       if (event.code === 'Space' || event.code === 'Enter') {
-        this.callbacks.onConfirm?.();
+        if (!interactive) {
+          this.callbacks.onConfirm?.();
+        }
       } else if (event.code === 'ArrowUp' || event.code === 'KeyW') {
         this.callbacks.onCastFireball?.();
       } else if (event.code === 'KeyQ') {

@@ -208,6 +208,7 @@ export class CanvasRenderer {
     this.activePalette = { ...config.biomes[0]!.stages[0]!.palette };
     this.stageAtlas.precompileBiomes(config.biomes);
     this.creatureSprites.precompileAll();
+    this.spriteBank.precompileAll();
     this.preloadRealmBackgrounds();
 
     const compileFire = (el: FireballElement): readonly [HTMLCanvasElement, HTMLCanvasElement] => {
@@ -826,7 +827,8 @@ export class CanvasRenderer {
     skin: SimulationSnapshot['player']['skin'],
     worldAngle = 0,
   ): void {
-    const fade = 1 - Math.min(1, ghost.ageSec / ghost.durationSec);
+    const dur = Math.max(0.01, ghost.durationSec);
+    const fade = 1 - Math.min(1, Math.max(0, ghost.ageSec / dur));
     const orbitR = this.config.playerOrbitRadius;
     const sprite = this.spriteBank.getFrame('run1', skin);
     const theme = FIRE_THEMES[ghost.element];
@@ -847,8 +849,10 @@ export class CanvasRenderer {
   }
 
   private drawFrostNova(ctx: CanvasRenderingContext2D, wave: FrostNovaWave): void {
-    const p = Math.min(1, Math.max(0, wave.ageSec / wave.durationSec));
+    const dur = Math.max(0.01, wave.durationSec);
+    const p = Math.min(1, Math.max(0, wave.ageSec / dur));
     const fade = 1 - p;
+    const safeR = Math.max(4, Number.isFinite(wave.radius) ? wave.radius : 4);
     const theme = FIRE_THEMES[wave.element];
     const evolved = Boolean(wave.evolved);
     const outerColor = evolved ? '#54f0ff' : theme.novaOuter;
@@ -857,7 +861,7 @@ export class CanvasRenderer {
     ctx.save();
     // Primary frost/consecrated shockwave ring
     ctx.beginPath();
-    ctx.arc(0, 0, wave.radius, 0, TWO_PI);
+    ctx.arc(0, 0, safeR, 0, TWO_PI);
     ctx.strokeStyle = outerColor;
     ctx.globalAlpha = fade * (evolved ? 0.92 : 0.85);
     ctx.lineWidth = Math.max(3, (evolved ? 15 : 12) * fade);
@@ -865,7 +869,7 @@ export class CanvasRenderer {
 
     // Crisp bright inner core rim
     ctx.beginPath();
-    ctx.arc(0, 0, Math.max(4, wave.radius - 6), 0, TWO_PI);
+    ctx.arc(0, 0, Math.max(4, safeR - 6), 0, TWO_PI);
     ctx.strokeStyle = coreColor;
     ctx.globalAlpha = fade * (evolved ? 0.85 : 0.65);
     ctx.lineWidth = Math.max(1.5, (evolved ? 5.2 : 4) * fade);
@@ -873,7 +877,7 @@ export class CanvasRenderer {
 
     if (evolved) {
       // Absolute Zero: secondary trailing cyan-white crystalline shockwave ring
-      const innerWaveR = Math.max(4, wave.radius - 16);
+      const innerWaveR = Math.max(4, safeR - 16);
       ctx.beginPath();
       ctx.arc(0, 0, innerWaveR, 0, TWO_PI);
       ctx.strokeStyle = '#9cf8ff';
@@ -887,8 +891,8 @@ export class CanvasRenderer {
     const baseShardSz = evolved ? 9 : 7;
     for (let i = 0; i < shardCount; i++) {
       const a = (i / shardCount) * TWO_PI + p * (evolved ? 0.65 : 0.45);
-      const sx = Math.cos(a) * wave.radius;
-      const sy = Math.sin(a) * wave.radius;
+      const sx = Math.cos(a) * safeR;
+      const sy = Math.sin(a) * safeR;
       const sz = Math.max(3, baseShardSz * fade);
       if (evolved) {
         ctx.fillStyle = outerColor;
@@ -938,7 +942,8 @@ export class CanvasRenderer {
 
   private drawLightningBolt(ctx: CanvasRenderingContext2D, bolt: LightningBolt): void {
     if (bolt.points.length < 2) return;
-    const fade = 1 - Math.min(1, bolt.ageSec / bolt.durationSec);
+    const dur = Math.max(0.01, bolt.durationSec);
+    const fade = 1 - Math.min(1, Math.max(0, bolt.ageSec / dur));
     const theme = FIRE_THEMES[bolt.element];
     const evolved = Boolean(bolt.evolved);
 
@@ -1689,11 +1694,12 @@ export class CanvasRenderer {
   }
 
   private drawWallExplosion(ctx: CanvasRenderingContext2D, exp: WallExplosion): void {
-    const p = Math.min(1, Math.max(0, exp.ageSec / exp.durationSec));
+    const dur = Math.max(0.01, exp.durationSec);
+    const p = Math.min(1, Math.max(0, exp.ageSec / dur));
     const fade = 1 - p;
     const theme = FIRE_THEMES[exp.element];
     const midR = (exp.innerDistance + exp.outerDistance) * 0.5;
-    const thickness = exp.outerDistance - exp.innerDistance;
+    const thickness = Math.max(4, exp.outerDistance - exp.innerDistance);
 
     // Centered radial fiery burst when a creature is slain by a fireball
     if (exp.centerAngle !== undefined) {
@@ -1702,7 +1708,7 @@ export class CanvasRenderer {
       if (p < 0.35) {
         ctx.globalAlpha = (1 - p / 0.35) * 0.85;
         ctx.beginPath();
-        ctx.arc(cx, cy, thickness * (0.65 + p * 1.4), 0, TWO_PI);
+        ctx.arc(cx, cy, Math.max(2, thickness * (0.65 + p * 1.4)), 0, TWO_PI);
         ctx.fillStyle = p < 0.14 ? theme.flashHot : theme.flashMid;
         ctx.fill();
       }

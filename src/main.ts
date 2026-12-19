@@ -319,7 +319,7 @@ function bootstrap(): void {
   let lastComboKey = -1;
   let lastBossKey = '';
   let lastBoonKey = '';
-  let lastBoonOfferedMs = 0;
+  const biomeThumbCache = new Map<string, string>();
   let lastAccent = '';
   let lastElementClass: FireballElement | null = null;
   let toastTimeout: number | null = null;
@@ -417,6 +417,11 @@ function bootstrap(): void {
         : `${boss.name.toUpperCase()} · ${boss.title.toUpperCase()}`;
     bossHpText.textContent = `HP ${displayHp} / ${boss.maxHp}`;
     bossHpFill.style.width = `${pct.toFixed(1)}%`;
+    const bossTrack = bossHpFill.parentElement;
+    if (bossTrack) {
+      bossTrack.setAttribute('aria-valuemax', String(boss.maxHp));
+      bossTrack.setAttribute('aria-valuenow', String(displayHp));
+    }
   };
 
   const positionRadialAbilityBar = (): void => {
@@ -635,8 +640,11 @@ function bootstrap(): void {
       lastComboKey = -1;
       lastBossKey = '';
       activeBoonCounts = new Map();
-    } else if (event.type === 'boon_offered') {
-      lastBoonOfferedMs = performance.now();
+      if (toastTimeout !== null) {
+        window.clearTimeout(toastTimeout);
+        toastTimeout = null;
+      }
+      biomeToast.classList.add('hidden');
     } else if (event.type === 'stage_changed') {
       const isSiege = event.biomeId === 'monster_siege';
       if (isSiege) {
@@ -675,6 +683,11 @@ function bootstrap(): void {
         showBanner(`UPGRADE · ${event.boon.tag}`, `${event.boon.name}${rankSuffix}`);
       }
     } else if (event.type === 'player_hit') {
+      if (toastTimeout !== null) {
+        window.clearTimeout(toastTimeout);
+        toastTimeout = null;
+      }
+      biomeToast.classList.add('hidden');
       if (event.elapsedSec > storedBestTime) {
         storedBestTime = event.elapsedSec;
         runBeatRecord = true;
@@ -702,8 +715,8 @@ function bootstrap(): void {
         metaState = result.state;
         lastRunRecordResult = result;
         saveMetaState(metaState);
-        syncMetaToEngine();
-        refreshAllHubViews();
+        // Update engine modifiers silently (avoid re-entrant HUD render inside simulation.step; hub views refresh on returnToTitle)
+        syncMetaToEngine(false);
 
         if (result.newlyUnlockedAchievements.length > 0) {
           enqueueAchievementToasts(result.newlyUnlockedAchievements);
@@ -849,6 +862,14 @@ function bootstrap(): void {
       overlayPause.classList.toggle('hidden', snapshot.phase !== 'paused');
       overlayGameOver.classList.toggle('hidden', snapshot.phase !== 'gameover');
 
+      if (snapshot.phase !== 'playing') {
+        if (toastTimeout !== null) {
+          window.clearTimeout(toastTimeout);
+          toastTimeout = null;
+        }
+        biomeToast.classList.add('hidden');
+      }
+
       const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
       touchHint.classList.toggle('hidden', !(isTouch && snapshot.phase === 'playing'));
 
@@ -892,10 +913,18 @@ function bootstrap(): void {
   const engine = new GE1Engine(canvas, config, {
     onSnapshot: handleSnapshot,
     onEvent: handleEvent,
+    onRestartRequested: () => {
+      startConfiguredRun(activeRunIsDaily);
+    },
+    onTitleStartRequested: () => {
+      if (activeTab === 'play') {
+        launchCurrentSelection(false);
+      }
+    },
   });
 
-  const syncMetaToEngine = (): void => {
-    engine.setMetaModifiers(computeMetaRunModifiers(metaState));
+  const syncMetaToEngine = (notify = true): void => {
+    engine.setMetaModifiers(computeMetaRunModifiers(metaState), notify);
   };
 
   const commitMetaState = (nextState: MetaSaveState, checkAchievements: boolean): void => {
@@ -1091,14 +1120,19 @@ function bootstrap(): void {
       btn.className = `biome-option${isSiege ? ' featured-siege' : ' minigame-option'}${idx === selectedBiomeIndex ? ' selected' : ''}`;
       btn.style.setProperty('--option-accent', isSiege ? '#ff8a36' : firstStage.palette.uiAccent);
 
-      const propSprite = isSiege
-        ? previewCreatures.getFrame('boss_goblin_king', 0)
-        : previewAtlas.getStageSprites(firstStage).wallProps[0];
       const thumb = document.createElement('img');
       thumb.className = 'biome-thumb';
       thumb.alt = biome.name;
-      if (propSprite) {
-        thumb.src = propSprite.toDataURL();
+      let cachedThumb = biomeThumbCache.get(biome.id);
+      if (cachedThumb === undefined) {
+        const propSprite = isSiege
+          ? previewCreatures.getFrame('boss_goblin_king', 0)
+          : previewAtlas.getStageSprites(firstStage).wallProps[0];
+        cachedThumb = propSprite ? propSprite.toDataURL() : '';
+        biomeThumbCache.set(biome.id, cachedThumb);
+      }
+      if (cachedThumb) {
+        thumb.src = cachedThumb;
       }
 
       const body = document.createElement('span');
@@ -1382,40 +1416,74 @@ function bootstrap(): void {
     startConfiguredRun(dailyRunEnabled);
   };
 
-  btnPlay.addEventListener('click', () => launchCurrentSelection(false));
-  btnWatchAi.addEventListener('click', () => launchCurrentSelection(true));
+  btnPlay.addEventListener('click', () => {
+    btnPlay.blur();
+    launchCurrentSelection(false);
+  });
+  btnWatchAi.addEventListener('click', () => {
+    btnWatchAi.blur();
+    launchCurrentSelection(true);
+  });
 
   btnAi.addEventListener('click', () => {
+    btnAi.blur();
     engine.toggleAutopilot();
     syncAiLabel();
   });
 
   btnBoonReroll.addEventListener('click', () => {
-    const rerolled = engine.rerollBoons();
-    if (rerolled) {
-      const snap = engine.getSnapshot();
-      lastBoonKey = `${snap.pendingBoons.map((b) => b.id).join(',')}|${snap.rerollsLeft}|${snap.activeBoons.length}`;
-      renderBoonCards(snap.pendingBoons, snap.activeBoons, snap.rerollsLeft);
-    }
+    btnBoonReroll.blur();
+    engine.rerollBoons();
   });
 
-  btnRetry.addEventListener('click', () => startConfiguredRun(activeRunIsDaily));
-  btnResume.addEventListener('click', () => engine.resume());
-  btnRestartPause.addEventListener('click', () => startConfiguredRun(activeRunIsDaily));
-  btnMenuPause.addEventListener('click', () => engine.returnToTitle());
-  btnMenuGameOver.addEventListener('click', () => engine.returnToTitle());
-  btnPause.addEventListener('click', () => engine.togglePause());
+  btnRetry.addEventListener('click', () => {
+    btnRetry.blur();
+    startConfiguredRun(activeRunIsDaily);
+  });
+  btnResume.addEventListener('click', () => {
+    btnResume.blur();
+    engine.resume();
+  });
+  btnRestartPause.addEventListener('click', () => {
+    btnRestartPause.blur();
+    startConfiguredRun(activeRunIsDaily);
+  });
+  btnMenuPause.addEventListener('click', () => {
+    btnMenuPause.blur();
+    engine.returnToTitle();
+  });
+  btnMenuGameOver.addEventListener('click', () => {
+    btnMenuGameOver.blur();
+    engine.returnToTitle();
+  });
+  btnPause.addEventListener('click', () => {
+    btnPause.blur();
+    engine.togglePause();
+  });
 
-  btnFireball.addEventListener('click', () => engine.castFireball());
-  btnFrostNova.addEventListener('click', () => engine.castFrostNova());
-  btnDash.addEventListener('click', () => engine.castArcaneDash());
-  btnLightning.addEventListener('click', () => engine.castChainLightning());
+  btnFireball.addEventListener('click', () => {
+    btnFireball.blur();
+    engine.castFireball();
+  });
+  btnFrostNova.addEventListener('click', () => {
+    btnFrostNova.blur();
+    engine.castFrostNova();
+  });
+  btnDash.addEventListener('click', () => {
+    btnDash.blur();
+    engine.castArcaneDash();
+  });
+  btnLightning.addEventListener('click', () => {
+    btnLightning.blur();
+    engine.castChainLightning();
+  });
 
   const syncMuteLabel = (): void => {
     btnMute.textContent = engine.isMuted() ? 'Sound Off' : 'Sound On';
   };
 
   btnMute.addEventListener('click', () => {
+    btnMute.blur();
     engine.toggleMute();
     syncMuteLabel();
   });
@@ -1430,16 +1498,6 @@ function bootstrap(): void {
     } else if (e.code === 'KeyF') {
       showPerf = !showPerf;
       perfPill.classList.toggle('hidden', !showPerf);
-    } else if (e.code === 'KeyR' && lastRenderedPhase === 'boon') {
-      // Avoid double-reroll if GE1Engine's InputController already handled KeyR synchronously
-      if (performance.now() - lastBoonOfferedMs > 16) {
-        const rerolled = engine.rerollBoons();
-        if (rerolled) {
-          const snap = engine.getSnapshot();
-          lastBoonKey = `${snap.pendingBoons.map((b) => b.id).join(',')}|${snap.rerollsLeft}|${snap.activeBoons.length}`;
-          renderBoonCards(snap.pendingBoons, snap.activeBoons, snap.rerollsLeft);
-        }
-      }
     }
   });
 

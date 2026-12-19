@@ -1440,6 +1440,7 @@ export class GameSimulation {
     this.hasPhoenixPact = false;
     this.phoenixReviveUsed = false;
     this.orbitingOrbCount = 0;
+    this.player.alive = true;
     this.player.hp = this.baseMaxHp;
     this.player.maxHp = this.baseMaxHp;
     this.player.invulnSec = 0;
@@ -1479,9 +1480,11 @@ export class GameSimulation {
     }
 
     if (this.phase !== 'playing') {
-      // Keep fading out visual spell FX smoothly during boon selection / gameover
-      this.advanceExplosions(dt, 0);
-      this.advanceSpellFx(dt);
+      // Keep fading out visual spell FX smoothly during boon selection / gameover (freeze when paused)
+      if (this.phase !== 'paused') {
+        this.advanceExplosions(dt, 0);
+        this.advanceSpellFx(dt);
+      }
       return;
     }
 
@@ -2367,12 +2370,11 @@ export class GameSimulation {
     // 1 hit = 1 heart gone
     this.player.hp = Math.max(0, this.player.hp - 1);
 
-    // Pyro Berserker signature passive: fiery counter-blast (dist < 155, 2 dmg) & +2 instant Fireballs
-    if (this.player.skin === 'pyro_berserker') {
-      this.triggerPyroBerserkerCounterBlast();
-    }
-
     if (this.player.hp > 0) {
+      // Pyro Berserker signature passive: fiery counter-blast (dist < 155, 2 dmg) & +2 instant Fireballs
+      if (this.player.skin === 'pyro_berserker') {
+        this.triggerPyroBerserkerCounterBlast();
+      }
       this.player.invulnSec = HIT_INVULN_SEC;
       this.screenShake = Math.max(this.screenShake, 0.72);
       this.hitFlash = Math.max(this.hitFlash, 0.72);
@@ -2704,8 +2706,10 @@ export class GameSimulation {
   private advanceExplosions(dt: number, inwardDrift: number): void {
     if (this.explosions.length === 0) return;
 
+    const MAX_EXPLOSIONS = 48;
+    const startIdx = this.explosions.length > MAX_EXPLOSIONS ? this.explosions.length - MAX_EXPLOSIONS : 0;
     let write = 0;
-    for (let i = 0; i < this.explosions.length; i++) {
+    for (let i = startIdx; i < this.explosions.length; i++) {
       const exp = this.explosions[i]!;
       exp.ageSec += dt;
       exp.innerDistance = Math.max(this.config.coreRadius * 0.6, exp.innerDistance - inwardDrift);
@@ -2840,12 +2844,21 @@ export class GameSimulation {
       : Math.max(0, Math.min(1, this.landscapeElapsedSec / Math.max(1, lastStageStart + 12)));
 
     let nextBiomeProgress = stageProgress;
-    if (!isCreatureMode && this.endlessMode && this.biomeIndex < this.config.biomes.length - 1) {
-      const nextBiome = this.config.biomes[this.biomeIndex + 1]!;
-      const startOffset = this.config.biomes[this.startBiomeIndex]?.unlockTimeSec ?? 0;
-      const prevUnlock = Math.max(0, biome.unlockTimeSec - startOffset);
-      const nextUnlock = Math.max(prevUnlock + 1, nextBiome.unlockTimeSec - startOffset);
-      nextBiomeProgress = Math.max(0, Math.min(1, (this.elapsedSec - prevUnlock) / (nextUnlock - prevUnlock)));
+    if (!isCreatureMode && this.endlessMode) {
+      let nextMazeBiome: BiomeDefinition | undefined;
+      for (let i = this.biomeIndex + 1; i < this.config.biomes.length; i++) {
+        const cand = this.config.biomes[i];
+        if (cand && cand.mode !== 'creatures') {
+          nextMazeBiome = cand;
+          break;
+        }
+      }
+      if (nextMazeBiome) {
+        const startOffset = this.config.biomes[this.startBiomeIndex]?.unlockTimeSec ?? 0;
+        const prevUnlock = Math.max(0, biome.unlockTimeSec - startOffset);
+        const nextUnlock = Math.max(prevUnlock + 1, nextMazeBiome.unlockTimeSec - startOffset);
+        nextBiomeProgress = Math.max(0, Math.min(1, (this.elapsedSec - prevUnlock) / (nextUnlock - prevUnlock)));
+      }
     }
 
     const ab = this.abilitiesView;

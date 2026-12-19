@@ -16,10 +16,13 @@ import { computeAutopilotInput } from './ai/autopilot';
 export interface EngineCallbacks {
   onSnapshot?: (snapshot: SimulationSnapshot, perf: PerformanceMetrics) => void;
   onEvent?: (event: EngineEvent) => void;
+  onRestartRequested?: () => void;
+  onTitleStartRequested?: () => void;
 }
 
 const PERF_WINDOW_SIZE = 120;
 const HUD_UPDATE_INTERVAL_MS = 33; // ~30Hz DOM HUD refresh keeps 144fps+ canvas zero-jank
+const MODAL_INPUT_GRACE_MS = 420; // Prevents spamming Space/R during combat from skipping Game Over or auto-picking Boon #1
 
 /**
  * Top-level GE_1 Runtime Engine tuned for 144fps+ smooth execution.
@@ -39,6 +42,7 @@ export class GE1Engine {
   private lastHudNotifyMs = 0;
   private lastNotifiedPhase: string | null = null;
   private lastNotifiedStageId: string | null = null;
+  private modalPhaseEnteredMs = 0;
   private running = false;
 
   // Rolling zero-allocation performance telemetry ring buffer
@@ -63,15 +67,39 @@ export class GE1Engine {
     this.renderer = new CanvasRenderer(canvas, config);
     this.audio = new AudioSynth();
 
+    const isModalGraceElapsed = (): boolean => performance.now() - this.modalPhaseEnteredMs >= MODAL_INPUT_GRACE_MS;
+
+    const triggerRestart = (): void => {
+      if (this.callbacks.onRestartRequested) {
+        this.callbacks.onRestartRequested();
+      } else {
+        this.startRun();
+      }
+    };
+
+    const triggerTitleStart = (): void => {
+      if (this.callbacks.onTitleStartRequested) {
+        this.callbacks.onTitleStartRequested();
+      } else {
+        this.startRun();
+      }
+    };
+
     this.input = new InputController(canvas, {
       onConfirm: () => {
         const snap = this.simulation.getReadonlySnapshot();
-        if (snap.phase === 'title' || snap.phase === 'gameover') {
-          this.startRun();
+        if (snap.phase === 'title') {
+          triggerTitleStart();
+        } else if (snap.phase === 'gameover') {
+          if (isModalGraceElapsed()) {
+            triggerRestart();
+          }
         } else if (snap.phase === 'paused') {
           this.resume();
         } else if (snap.phase === 'boon') {
-          this.pickBoon(0);
+          if (isModalGraceElapsed()) {
+            this.pickBoon(0);
+          }
         } else if (snap.phase === 'playing') {
           this.castFireball();
         }
@@ -88,9 +116,15 @@ export class GE1Engine {
       onCastLightning: () => {
         const snap = this.simulation.getReadonlySnapshot();
         if (snap.phase === 'boon') {
-          this.rerollBoons();
-        } else if (snap.phase === 'gameover' || snap.phase === 'paused') {
-          this.startRun();
+          if (isModalGraceElapsed()) {
+            this.rerollBoons();
+          }
+        } else if (snap.phase === 'gameover') {
+          if (isModalGraceElapsed()) {
+            triggerRestart();
+          }
+        } else if (snap.phase === 'paused') {
+          triggerRestart();
         } else {
           this.castChainLightning();
         }
@@ -98,7 +132,7 @@ export class GE1Engine {
       onDigitKey: (digit) => {
         const snap = this.simulation.getReadonlySnapshot();
         if (snap.phase === 'boon') {
-          if (digit >= 1 && digit <= 3) {
+          if (digit >= 1 && digit <= 3 && isModalGraceElapsed()) {
             this.pickBoon(digit - 1);
           }
           return;
@@ -118,8 +152,10 @@ export class GE1Engine {
       },
       onRestart: () => {
         const snap = this.simulation.getReadonlySnapshot();
-        if (snap.phase === 'playing' || snap.phase === 'gameover' || snap.phase === 'paused') {
-          this.startRun();
+        if (snap.phase === 'playing' || snap.phase === 'paused') {
+          triggerRestart();
+        } else if (snap.phase === 'gameover' && isModalGraceElapsed()) {
+          triggerRestart();
         }
       },
       onMute: () => {
@@ -128,8 +164,20 @@ export class GE1Engine {
     });
 
     this.simulation.onEvent((event) => {
-      this.audio.handleEvent(event);
-      this.callbacks.onEvent?.(event);
+      if (event.type === 'player_hit' || event.type === 'boon_offered') {
+        this.modalPhaseEnteredMs = performance.now();
+        this.clock.reset();
+      }
+      try {
+        this.audio.handleEvent(event);
+      } catch (err) {
+        console.error('[GE_1] Audio event error recovered:', err);
+      }
+      try {
+        this.callbacks.onEvent?.(event);
+      } catch (err) {
+        console.error('[GE_1] UI event callback error recovered:', err);
+      }
     });
 
     window.addEventListener('resize', this.handleResize);
@@ -152,9 +200,11 @@ export class GE1Engine {
     this.notifyHud(this.simulation.getReadonlySnapshot(), true);
   }
 
-  public setMetaModifiers(mods: Partial<MetaRunModifiers>): void {
+  public setMetaModifiers(mods: Partial<MetaRunModifiers>, notify = true): void {
     this.simulation.setMetaModifiers(mods);
-    this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+    if (notify) {
+      this.notifyHud(this.simulation.getReadonlySnapshot(), true);
+    }
   }
 
   public setStartBiome(biomeIndex: number, endlessMode: boolean): void {
@@ -327,33 +377,45 @@ export class GE1Engine {
       this.lastHudNotifyMs = now;
       this.lastNotifiedPhase = snapshot.phase;
       this.lastNotifiedStageId = snapshot.stage.id;
-      this.callbacks.onSnapshot?.(snapshot, this.perfMetrics);
+      try {
+        this.callbacks.onSnapshot?.(snapshot, this.perfMetrics);
+      } catch (err) {
+        console.error('[GE_1] HUD snapshot error recovered:', err);
+      }
     }
   }
 
   private loop = (nowMs: number): void => {
     if (!this.running) return;
 
-    const workStart = performance.now();
-    const frameDt = Math.max(0, (nowMs - this.lastFrameMs) / 1000);
-    this.lastFrameMs = nowMs;
+    try {
+      const safeNow = Number.isFinite(nowMs) ? nowMs : performance.now();
+      const workStart = performance.now();
+      const frameDt = Math.max(0, (safeNow - this.lastFrameMs) / 1000);
+      this.lastFrameMs = safeNow;
 
-    const manualInput = this.input.getState();
-    this.clock.tick(frameDt, (dt) => {
-      const stepInput = this.autopilotEnabled
-        ? computeAutopilotInput(this.simulation.getReadonlySnapshot(), this.config)
-        : manualInput;
-      this.simulation.step(dt, stepInput);
-    });
+      const manualInput = this.input.getState();
+      this.clock.tick(frameDt, (dt) => {
+        const stepInput = this.autopilotEnabled
+          ? computeAutopilotInput(this.simulation.getReadonlySnapshot(), this.config)
+          : manualInput;
+        this.simulation.step(dt, stepInput);
+      });
 
-    const snapshot = this.simulation.getReadonlySnapshot();
-    this.renderer.render(snapshot, frameDt);
+      const snapshot = this.simulation.getReadonlySnapshot();
+      this.renderer.render(snapshot, frameDt);
 
-    const workMs = performance.now() - workStart;
-    this.recordPerf(frameDt, workMs, snapshot.walls.length + snapshot.dividers.length + snapshot.creatures.length);
-    this.notifyHud(snapshot, false);
-
-    this.rafId = requestAnimationFrame(this.loop);
+      const workMs = performance.now() - workStart;
+      this.recordPerf(frameDt, workMs, snapshot.walls.length + snapshot.dividers.length + snapshot.creatures.length);
+      this.notifyHud(snapshot, false);
+    } catch (err) {
+      console.error('[GE_1] Runtime frame error recovered:', err);
+      this.clock.reset();
+    } finally {
+      if (this.running) {
+        this.rafId = requestAnimationFrame(this.loop);
+      }
+    }
   };
 
   public destroy(): void {
