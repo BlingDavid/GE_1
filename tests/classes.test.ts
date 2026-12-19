@@ -283,10 +283,22 @@ describe('6 Distinct RPG Hero Class Ability Kits (24 Unique Skills)', () => {
     expect(sim.castArcaneDash()).toBe(true);
     expect(sim.getSnapshot().alliedMinions.length).toBeGreaterThanOrEqual(minionsBefore);
 
-    // Slot 4: Soul Harvest reaps monsters and raises an allied skeleton from a kill
+    // Slot 4: Soul Harvest reaps monsters, drops icy soul_harvest SkyBeams, and raises an allied skeleton from a kill
     sim.clearObstaclesForTest();
     spawnCreature(sim, 'goblin', angle + 0.4, 180, 1);
     expect(sim.castChainLightning()).toBe(true);
-    expect(sim.getSnapshot().alliedMinions.length).toBeGreaterThanOrEqual(1);
+    const afterHarvest = sim.getSnapshot();
+    expect(afterHarvest.skyBeams.some((b) => b.kind === 'soul_harvest')).toBe(true);
+    expect(afterHarvest.alliedMinions.length).toBeGreaterThanOrEqual(1);
+    expect(afterHarvest.player.castAnimSec ?? 0).toBeGreaterThan(0);
+    expect(afterHarvest.player.castSlot).toBe(3);
+
+    // Verify castAnimSec decays cleanly to 0 over time and melee swings alternate castSwingFlip
+    for (let i = 0; i < 40; i++) sim.step(1 / 60, IDLE);
+    expect(sim.getSnapshot().player.castAnimSec).toBe(0);
+    const flipBefore = Boolean(sim.getSnapshot().player.castSwingFlip);
+    expect(sim.castFireball()).toBe(true);
+    expect(Boolean(sim.getSnapshot().player.castSwingFlip)).toBe(!flipBefore);
+    expect(sim.getSnapshot().player.castAnimSec ?? 0).toBeGreaterThan(0);
   });
 });

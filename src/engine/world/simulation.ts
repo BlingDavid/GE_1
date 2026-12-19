@@ -247,6 +247,9 @@ export class GameSimulation {
     maxHp: DEFAULT_MAX_HP,
     invulnSec: 0,
     skin: 'master_wizard',
+    castAnimSec: 0,
+    castSlot: 0,
+    castSwingFlip: false,
     trail: Array.from({ length: DEFAULT_TRAIL_LENGTH }, () => Math.PI / 6),
   };
 
@@ -583,6 +586,9 @@ export class GameSimulation {
     this.player.maxHp = startMaxHp;
     this.player.invulnSec = 0;
     this.player.skin = this.selectedSkin;
+    this.player.castAnimSec = 0;
+    this.player.castSlot = 0;
+    this.player.castSwingFlip = false;
     for (let i = 0; i < DEFAULT_TRAIL_LENGTH; i++) {
       this.player.trail[i] = initialAngle;
     }
@@ -717,7 +723,7 @@ export class GameSimulation {
       style: opts.style,
       element: opts.element,
       ageSec: 0,
-      durationSec: opts.durationSec ?? 0.28,
+      durationSec: opts.durationSec ?? 0.34,
       flipped: this.slashFlipToggle,
       evolved: opts.evolved,
     });
@@ -978,6 +984,14 @@ export class GameSimulation {
    * - Pyro Berserker: Greataxe Cleave (heavy 3-dmg molten axe arc + cinder shockwave)
    * - Frost Necromancer: Soul Scythe (chilling scythe cleave + piercing Bone Lance)
    */
+  private triggerCastAnim(slot: 0 | 1 | 2 | 3, duration = 0.32): void {
+    this.player.castAnimSec = duration;
+    this.player.castSlot = slot;
+    if (slot === 0) {
+      this.player.castSwingFlip = !this.player.castSwingFlip;
+    }
+  }
+
   public castFireball(): boolean {
     if (this.phase !== 'playing' || !this.player.alive) {
       return false;
@@ -988,6 +1002,7 @@ export class GameSimulation {
 
     this.fireballCharges--;
     this.fireballCooldownSec = FIREBALL_COOLDOWN_SEC;
+    this.triggerCastAnim(0, 0.32);
     const evolved = this.hasEvoMeteor;
     const skin = this.player.skin;
     const element = this.getElement();
@@ -1191,6 +1206,7 @@ export class GameSimulation {
     }
 
     this.frostNovaCd = this.frostNovaMaxCd;
+    this.triggerCastAnim(1, 0.36);
     const evolved = this.hasEvoAbsoluteZero;
     const skin = this.player.skin;
     const element = this.getElement();
@@ -1518,6 +1534,7 @@ export class GameSimulation {
     }
 
     this.dashCd = this.dashMaxCd;
+    this.triggerCastAnim(2, 0.3);
     const skin = this.player.skin;
     const dir: -1 | 1 = dirOverride ?? (this.player.moveDir !== 0 ? this.player.moveDir : this.player.facing);
     const startAngle = this.player.angle;
@@ -1908,13 +1925,15 @@ export class GameSimulation {
 
           // Class-unique Ultimate Visuals per target!
           if (skin === 'sun_paladin') {
-            this.spawnSkyBeam(c.angle, c.distance, 30, 'judgment', 'gold', 0.48);
+            this.spawnSkyBeam(c.angle, c.distance, 32, 'judgment', 'gold', 0.62);
           } else if (skin === 'elder_witch') {
-            this.spawnSkyBeam(c.angle, c.distance, 26, 'soul_hex', 'green', 0.48);
+            this.spawnSkyBeam(c.angle, c.distance, 28, 'soul_hex', 'green', 0.62);
           } else if (skin === 'shadow_rogue') {
-            this.spawnSkyBeam(c.angle, c.distance, 26, 'death_mark', 'violet', 0.36);
+            this.spawnSkyBeam(c.angle, c.distance, 28, 'death_mark', 'violet', 0.5);
           } else if (skin === 'pyro_berserker') {
-            this.spawnSkyBeam(c.angle, c.distance, 32, 'fissure_pillar', 'red', 0.48);
+            this.spawnSkyBeam(c.angle, c.distance, 34, 'fissure_pillar', 'red', 0.62);
+          } else if (skin === 'frost_necromancer') {
+            this.spawnSkyBeam(c.angle, c.distance, 28, 'soul_harvest', 'cyan', 0.6);
           }
 
           this.explosions.push({
@@ -1995,6 +2014,7 @@ export class GameSimulation {
         }
       }
 
+      this.triggerCastAnim(3, 0.42);
       this.screenShake = Math.max(this.screenShake, evolved ? 0.46 : 0.36);
       this.emit({ type: 'lightning_cast', chainedCount: hitIndices.size, skin });
       return true;
@@ -2014,6 +2034,7 @@ export class GameSimulation {
     if (hitWallIdx < 0) return false;
 
     this.lightningCd = this.lightningMaxCd;
+    this.triggerCastAnim(3, 0.42);
     const destroyed = this.walls.splice(hitWallIdx, 1)[0]!;
     this.wallsCleared++;
     const arcCenter = getSectorArc(destroyed.sector, destroyed.sectorCount).center;
@@ -2410,6 +2431,9 @@ export class GameSimulation {
     this.lightningCd = Math.max(0, this.lightningCd - dt);
     this.frostSlowSec = Math.max(0, this.frostSlowSec - dt);
     this.player.invulnSec = Math.max(0, this.player.invulnSec - dt);
+    if (this.player.castAnimSec && this.player.castAnimSec > 0) {
+      this.player.castAnimSec = Math.max(0, this.player.castAnimSec - dt);
+    }
 
     if (this.comboTimerSec > 0) {
       this.comboTimerSec = Math.max(0, this.comboTimerSec - dt);

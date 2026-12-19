@@ -269,7 +269,7 @@ export interface AlliedMinion {
   evolved?: boolean;
 }
 
-export type SkyBeamKind = 'judgment' | 'soul_hex' | 'death_mark' | 'fissure_pillar';
+export type SkyBeamKind = 'judgment' | 'soul_hex' | 'death_mark' | 'fissure_pillar' | 'soul_harvest';
 
 export interface SkyBeam {
   id: number;
@@ -635,6 +635,12 @@ export interface PlayerState {
   invulnSec: number;
   /** Selected hero class skin */
   skin: AdventurerSkin;
+  /** Remaining hero attack/cast animation timer in seconds (drives weapon swings & cast circles) */
+  castAnimSec?: number;
+  /** Ability slot index (0=Primary, 1=Tactical, 2=Mobility, 3=Ultimate) currently animating */
+  castSlot?: 0 | 1 | 2 | 3;
+  /** Alternates forehand/backhand melee strike pose */
+  castSwingFlip?: boolean;
   /** Ring buffer of recent angles for magic/scarf motion ribbon rendering */
   trail: number[];
 }
