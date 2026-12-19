@@ -67,9 +67,11 @@
         </div>
       </header>
 
-      <!-- 4-Spell Roguelike Action Bar (Space/1, Q/2, E/3, R/4 or Click) -->
-      <div id="hud-fireball" class="ability-bar hidden" aria-label="Spellbook Action Bar">
-        <button id="btn-fireball" class="spell-btn spell-fire" type="button" title="Fireball (Space / W / ↑ / 1)">
+      <!-- 4-Spell Orbital Ring Action Bar wrapping the circular arena bezel -->
+      <div id="hud-fireball" class="ability-bar ability-ring hidden" aria-label="Spellbook Action Bar">
+        <svg id="ability-ring-arcs" class="ability-ring-arcs" aria-hidden="true"></svg>
+
+        <button id="btn-fireball" class="spell-btn spell-fire spell-arc-left" type="button" title="Fireball (Space / W / ↑ / 1)">
           <span class="spell-top">
             <span class="spell-name">FIREBALL</span>
             <kbd class="spell-key">SPC</kbd>
@@ -78,30 +80,34 @@
             <span id="fireball-pips" class="fireball-pips" aria-hidden="true"></span>
             <span id="fireball-count" class="fireball-count">5/5</span>
           </span>
+          <span class="spell-cd-bar" aria-hidden="true"></span>
         </button>
 
-        <button id="btn-frost-nova" class="spell-btn spell-frost" type="button" title="Frost Nova — Shatter close monsters & chill all foes (Q / 2)">
+        <button id="btn-frost-nova" class="spell-btn spell-frost spell-arc-left" type="button" title="Frost Nova — Shatter close monsters & chill all foes (Q / 2)">
           <span class="spell-top">
             <span class="spell-name">FROST NOVA</span>
             <kbd class="spell-key">Q</kbd>
           </span>
           <span id="frost-status" class="spell-status ready">READY</span>
+          <span class="spell-cd-bar" aria-hidden="true"></span>
         </button>
 
-        <button id="btn-dash" class="spell-btn spell-dash" type="button" title="Arcane Dash — Phase-blink & slash through monsters (E / Shift / 3)">
+        <button id="btn-dash" class="spell-btn spell-dash spell-arc-right" type="button" title="Arcane Dash — Phase-blink & slash through monsters (E / Shift / 3)">
           <span class="spell-top">
             <span class="spell-name">DASH</span>
             <kbd class="spell-key">E</kbd>
           </span>
           <span id="dash-status" class="spell-status ready">READY</span>
+          <span class="spell-cd-bar" aria-hidden="true"></span>
         </button>
 
-        <button id="btn-lightning" class="spell-btn spell-storm" type="button" title="Chain Lightning — Auto-chain bolts across 4+ monsters (R / 4)">
+        <button id="btn-lightning" class="spell-btn spell-storm spell-arc-right" type="button" title="Chain Lightning — Auto-chain bolts across 4+ monsters (R / 4)">
           <span class="spell-top">
             <span class="spell-name">LIGHTNING</span>
             <kbd class="spell-key">R</kbd>
           </span>
           <span id="lightning-status" class="spell-status ready">READY</span>
+          <span class="spell-cd-bar" aria-hidden="true"></span>
         </button>
       </div>
 

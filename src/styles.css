@@ -313,47 +313,115 @@ body {
   background: linear-gradient(90deg, #d91c48 0%, #ff4f24 50%, #ffd84d 100%);
 }
 
-/* ---------- 4-Spell Action Bar ---------- */
+/* ---------- 4-Spell Orbital Ring Action Bar (Wrapping Around the Circular Arena) ---------- */
 .ability-bar {
   position: absolute;
-  bottom: 12px;
-  left: 16px;
+  inset: 0;
   z-index: 12;
+  pointer-events: none;
+}
+
+.ability-ring-arcs {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.ability-bar.ability-compact {
+  inset: auto 0 12px 0;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: stretch;
-  gap: 7px;
+  gap: 6px;
+  padding: 0 12px;
   pointer-events: auto;
 }
 
+.ability-bar.ability-compact .ability-ring-arcs {
+  display: none;
+}
+
 .spell-btn {
+  --spell-accent: #ffb85c;
+  --cd-pct: 100%;
   appearance: none;
+  position: absolute;
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 5px;
-  min-width: 112px;
-  padding: 7px 10px;
-  background: var(--plaque-bg);
-  border: 2px solid var(--plaque-border);
-  box-shadow: 0 3px 0 var(--plaque-shadow);
+  min-width: 138px;
+  max-width: 178px;
+  padding: 8px 11px 10px;
+  background: linear-gradient(180deg, rgba(28, 20, 15, 0.94) 0%, rgba(16, 11, 9, 0.96) 100%);
+  border: 2px solid color-mix(in srgb, var(--spell-accent) 44%, #6a4d2c);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55), 0 3px 0 var(--plaque-shadow);
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
-  transition: transform 90ms ease, border-color 120ms ease, opacity 120ms ease;
+  overflow: hidden;
+  transition: transform 90ms ease, border-color 140ms ease, box-shadow 140ms ease, opacity 120ms ease;
+}
+
+.ability-bar.ability-compact .spell-btn {
+  position: static;
+  transform: none !important;
+  min-width: 104px;
+  border-radius: 4px;
+}
+
+/* Curved outer corners & gleaming gold inner bezel edge hugging the circle */
+.spell-arc-left {
+  border-radius: 12px 4px 4px 12px;
+  border-right: 3px solid #f0cc7a;
+}
+
+.spell-arc-right {
+  border-radius: 4px 12px 12px 4px;
+  border-left: 3px solid #f0cc7a;
+}
+
+.spell-btn.is-ready {
+  border-color: color-mix(in srgb, var(--spell-accent) 72%, #f0cc7a);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.58),
+    0 0 12px color-mix(in srgb, var(--spell-accent) 26%, transparent),
+    0 3px 0 var(--plaque-shadow);
 }
 
 .spell-btn:hover:not(:disabled) {
-  border-color: #ffe399;
-}
-
-.spell-btn:active:not(:disabled) {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--plaque-shadow);
+  border-color: #ffe8a6;
+  background: linear-gradient(180deg, rgba(40, 29, 20, 0.97) 0%, rgba(22, 16, 12, 0.98) 100%);
 }
 
 .spell-btn:disabled {
-  opacity: 0.54;
+  opacity: 0.62;
   cursor: not-allowed;
+  filter: saturate(0.75);
+}
+
+.spell-cd-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(12, 8, 6, 0.85);
+}
+
+.spell-cd-bar::after {
+  content: '';
+  display: block;
+  height: 100%;
+  width: var(--cd-pct);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--spell-accent) 75%, #ffffff) 0%, var(--spell-accent) 100%);
+  box-shadow: 0 0 6px var(--spell-accent);
+  transition: width 70ms linear;
 }
 
 .spell-top,
@@ -361,23 +429,25 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
 }
 
 .spell-name {
   font-family: var(--font-pixel);
-  font-size: 0.58rem;
+  font-size: 0.56rem;
   letter-spacing: 0.04em;
+  color: var(--spell-accent);
 }
 
-.spell-fire .spell-name { color: #ffb85c; }
-.spell-frost .spell-name { color: #7ce8ff; }
-.spell-dash .spell-name { color: #c4a1ff; }
-.spell-storm .spell-name { color: #ffe366; }
+.spell-fire { --spell-accent: #ffb85c; min-width: 152px; }
+.spell-frost { --spell-accent: #7ce8ff; }
+.spell-dash { --spell-accent: #c4a1ff; }
+.spell-storm { --spell-accent: #ffe366; }
 
 .spell-key {
-  font-size: 0.54rem;
+  font-size: 0.52rem;
+  flex-shrink: 0;
 }
 
 .spell-status {
@@ -394,12 +464,13 @@ body {
 .fireball-pips {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  flex-wrap: nowrap;
 }
 
 .fireball-pip {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   background: #ff7b1f;
   border: 2px solid #240908;
   box-shadow: inset 1px 1px 0 #fff3a1, 0 0 5px rgba(255, 130, 36, 0.55);
@@ -413,14 +484,14 @@ body {
 
 .fireball-count {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 700;
   color: #ffe8a3;
 }
 
 /* Elemental spellbar variants */
-.ability-bar.witchfire .spell-fire .spell-name,
-.ability-bar.el-green .spell-fire .spell-name { color: #7dff78; }
+.ability-bar.witchfire .spell-fire,
+.ability-bar.el-green .spell-fire { --spell-accent: #7dff78; }
 .ability-bar.witchfire .fireball-pip,
 .ability-bar.el-green .fireball-pip {
   background: #28d948;
@@ -428,21 +499,21 @@ body {
   box-shadow: inset 1px 1px 0 #e0ff9c, 0 0 5px rgba(68, 230, 82, 0.58);
 }
 
-.ability-bar.el-gold .spell-fire .spell-name { color: #ffe066; }
+.ability-bar.el-gold .spell-fire { --spell-accent: #ffe066; }
 .ability-bar.el-gold .fireball-pip {
   background: #f5bf2e;
   border-color: #291d05;
   box-shadow: inset 1px 1px 0 #fffbe0, 0 0 5px rgba(255, 214, 70, 0.65);
 }
 
-.ability-bar.el-violet .spell-fire .spell-name { color: #d59eff; }
+.ability-bar.el-violet .spell-fire { --spell-accent: #d59eff; }
 .ability-bar.el-violet .fireball-pip {
   background: #a54cff;
   border-color: #1e082e;
   box-shadow: inset 1px 1px 0 #f2dbff, 0 0 5px rgba(180, 90, 255, 0.65);
 }
 
-.ability-bar.el-cyan .spell-fire .spell-name { color: #7df2ff; }
+.ability-bar.el-cyan .spell-fire { --spell-accent: #7df2ff; }
 .ability-bar.el-cyan .fireball-pip {
   background: #24d2f0;
   border-color: #062129;

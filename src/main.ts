@@ -180,6 +180,7 @@ function bootstrap(): void {
 
   // 4-Spell Action Bar
   const hudAbilities = requireEl<HTMLElement>('hud-fireball');
+  const abilityRingArcs = document.getElementById('ability-ring-arcs') as SVGSVGElement | null;
   const btnFireball = requireEl<HTMLButtonElement>('btn-fireball');
   const fireballPips = requireEl<HTMLElement>('fireball-pips');
   const fireballCount = requireEl<HTMLElement>('fireball-count');
@@ -418,6 +419,86 @@ function bootstrap(): void {
     bossHpFill.style.width = `${pct.toFixed(1)}%`;
   };
 
+  const positionRadialAbilityBar = (): void => {
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(320, Math.floor(rect.width || window.innerWidth));
+    const h = Math.max(240, Math.floor(rect.height || window.innerHeight));
+    const cx = w * 0.5;
+    const cy = h * 0.535;
+    const r = Math.min(w, h) * 0.415;
+
+    const spellButtons = [btnFireball, btnFrostNova, btnDash, btnLightning];
+    const hasFlankRoom = w >= r * 2 + 270;
+    hudAbilities.classList.toggle('ability-compact', !hasFlankRoom);
+
+    if (!hasFlankRoom) {
+      for (const btn of spellButtons) {
+        btn.style.left = '';
+        btn.style.top = '';
+        btn.style.transform = '';
+      }
+      if (abilityRingArcs) abilityRingArcs.innerHTML = '';
+      return;
+    }
+
+    const deg = Math.PI / 180;
+    const dockR = r + 22;
+    const arcR = r + 13;
+
+    // 4 symmetrical docking angles hugging the circular gold bezel:
+    // Left flank (Fireball @ 200°, Frost Nova @ 152°), Right flank (Dash @ -20°, Lightning @ +28°)
+    const slots: readonly { btn: HTMLButtonElement; angleDeg: number; side: 'left' | 'right' }[] = [
+      { btn: btnFireball, angleDeg: 200, side: 'left' },
+      { btn: btnFrostNova, angleDeg: 152, side: 'left' },
+      { btn: btnDash, angleDeg: -20, side: 'right' },
+      { btn: btnLightning, angleDeg: 28, side: 'right' },
+    ];
+
+    const nodes: { ax: number; ay: number; dx: number; dy: number }[] = [];
+    for (const slot of slots) {
+      const a = slot.angleDeg * deg;
+      const dx = cx + Math.cos(a) * dockR;
+      const dy = cy + Math.sin(a) * dockR;
+      const ax = cx + Math.cos(a) * arcR;
+      const ay = cy + Math.sin(a) * arcR;
+      nodes.push({ ax, ay, dx, dy });
+
+      slot.btn.style.left = `${Math.round(dx)}px`;
+      slot.btn.style.top = `${Math.round(dy)}px`;
+      slot.btn.style.transform =
+        slot.side === 'left' ? 'translate(-100%, -50%)' : 'translate(0, -50%)';
+    }
+
+    // Draw sleek antique-gold astrolabe flanking arcs & docking rune diamonds hugging the bezel
+    if (abilityRingArcs) {
+      const arcPath = (startDeg: number, endDeg: number): string => {
+        const a0 = startDeg * deg;
+        const a1 = endDeg * deg;
+        const x0 = (cx + Math.cos(a0) * arcR).toFixed(1);
+        const y0 = (cy + Math.sin(a0) * arcR).toFixed(1);
+        const x1 = (cx + Math.cos(a1) * arcR).toFixed(1);
+        const y1 = (cy + Math.sin(a1) * arcR).toFixed(1);
+        return `M ${x0} ${y0} A ${arcR.toFixed(1)} ${arcR.toFixed(1)} 0 0 1 ${x1} ${y1}`;
+      };
+
+      const leftArc = arcPath(144, 208);
+      const rightArc = arcPath(-28, 36);
+      const ticksAndDiamonds = nodes
+        .map(
+          ({ ax, ay, dx, dy }) =>
+            `<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${dx.toFixed(1)}" y2="${dy.toFixed(1)}" stroke="rgba(240,204,122,0.72)" stroke-width="2" />` +
+            `<rect x="${(ax - 3).toFixed(1)}" y="${(ay - 3).toFixed(1)}" width="6" height="6" transform="rotate(45 ${ax.toFixed(1)} ${ay.toFixed(1)})" fill="#f5d27a" stroke="#18100a" stroke-width="1.5" />`,
+        )
+        .join('');
+
+      abilityRingArcs.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      abilityRingArcs.innerHTML =
+        `<path d="${leftArc}" fill="none" stroke="rgba(240,204,122,0.42)" stroke-width="2" stroke-linecap="round" />` +
+        `<path d="${rightArc}" fill="none" stroke="rgba(240,204,122,0.42)" stroke-width="2" stroke-linecap="round" />` +
+        ticksAndDiamonds;
+    }
+  };
+
   const renderFireballPips = (charges: number, maxCharges: number): void => {
     const key = `${charges}/${maxCharges}`;
     if (key === lastFireballKey) return;
@@ -431,14 +512,21 @@ function bootstrap(): void {
       fireballPips.appendChild(pip);
     }
     fireballCount.textContent = `${charges}/${maxCharges}`;
-    btnFireball.disabled = charges <= 0;
+    const ready = charges > 0;
+    btnFireball.disabled = !ready;
+    btnFireball.classList.toggle('is-ready', ready);
+    const pct = maxCharges > 0 ? Math.round((charges / maxCharges) * 100) : 0;
+    btnFireball.style.setProperty('--cd-pct', `${pct}%`);
   };
 
-  const syncCooldownBtn = (btn: HTMLButtonElement, labelEl: HTMLElement, cd: number): void => {
+  const syncCooldownBtn = (btn: HTMLButtonElement, labelEl: HTMLElement, cd: number, maxCd: number): void => {
     const ready = cd <= 0.05;
     btn.disabled = !ready;
+    btn.classList.toggle('is-ready', ready);
     labelEl.textContent = ready ? 'READY' : `${cd.toFixed(1)}s`;
     labelEl.classList.toggle('ready', ready);
+    const pct = ready ? 100 : Math.max(0, Math.min(100, Math.round((1 - cd / Math.max(0.1, maxCd)) * 100)));
+    btn.style.setProperty('--cd-pct', `${pct}%`);
   };
 
   const showBanner = (kicker: string, title: string): void => {
@@ -735,9 +823,9 @@ function bootstrap(): void {
     hudAbilities.classList.toggle('witchfire', snapshot.player.skin === 'elder_witch');
 
     renderFireballPips(snapshot.abilities.fireballCharges, snapshot.abilities.maxFireballCharges);
-    syncCooldownBtn(btnFrostNova, frostStatus, snapshot.abilities.frostNovaCd);
-    syncCooldownBtn(btnDash, dashStatus, snapshot.abilities.dashCd);
-    syncCooldownBtn(btnLightning, lightningStatus, snapshot.abilities.lightningCd);
+    syncCooldownBtn(btnFrostNova, frostStatus, snapshot.abilities.frostNovaCd, snapshot.abilities.frostNovaMaxCd);
+    syncCooldownBtn(btnDash, dashStatus, snapshot.abilities.dashCd, snapshot.abilities.dashMaxCd);
+    syncCooldownBtn(btnLightning, lightningStatus, snapshot.abilities.lightningCd, snapshot.abilities.lightningMaxCd);
 
     // Live-refresh boon cards whenever pendingBoons or rerollsLeft changes during boon draft
     if (snapshot.phase === 'boon') {
@@ -753,6 +841,9 @@ function bootstrap(): void {
 
       hud.classList.toggle('hidden', !inRun);
       hudAbilities.classList.toggle('hidden', !inRun);
+      if (inRun) {
+        positionRadialAbilityBar();
+      }
       overlayTitle.classList.toggle('hidden', snapshot.phase !== 'title');
       overlayBoon.classList.toggle('hidden', snapshot.phase !== 'boon');
       overlayPause.classList.toggle('hidden', snapshot.phase !== 'paused');
@@ -1352,8 +1443,10 @@ function bootstrap(): void {
     }
   });
 
+  window.addEventListener('resize', positionRadialAbilityBar);
   syncAiLabel();
   engine.mount();
+  positionRadialAbilityBar();
 }
 
 bootstrap();
